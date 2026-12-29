@@ -1,0 +1,1580 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>House of Games - Host</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Map Host">
+  <meta name="theme-color" content="#0B0E13">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-32.png">
+  <!-- Standalone app: config.js holds the Apps Script address; api.js does nothing inside Apps Script -->
+  <script src="config.js"></script>
+  <script src="api.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #0B0E13;
+      --glass: rgba(22, 26, 33, 0.8);
+      --glass-strong: rgba(22, 26, 33, 0.92);
+      --line: rgba(255, 255, 255, 0.08);
+      --line-2: rgba(255, 255, 255, 0.12);
+      --fill: rgba(255, 255, 255, 0.06);
+      --text: #F4F5F7;
+      --muted: #9BA3AF;
+      --dim: #6B7280;
+      --accent: #F5A524;
+      --player: #38BDF8;
+      --good: #4ADE80;
+      --danger: #F87171;
+      --safe-top: max(12px, env(safe-area-inset-top));
+      --safe-bottom: max(16px, env(safe-area-inset-bottom));
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Inter, system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+    button, input, select { font-family: var(--font); }
+    button { cursor: pointer; touch-action: manipulation; }
+    button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .glass { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); border: 1px solid var(--line); }
+    [hidden] { display: none !important; }
+
+    #map { position: fixed; inset: 0; z-index: 1; background: var(--bg); }
+    .leaflet-container { background: var(--bg); font-family: var(--font); }
+    .leaflet-control-attribution { background: rgba(11,14,19,0.6) !important; color: var(--dim) !important; font-size: 10px; }
+    .leaflet-control-attribution a { color: var(--muted) !important; }
+    .leaflet-bar a { background: var(--glass-strong); color: var(--text); border-color: var(--line); }
+    .leaflet-bar a:hover { background: #2A303A; color: var(--text); }
+
+    /* Map markers */
+    .pdot { width: 18px; height: 18px; border-radius: 9px; background: var(--player); border: 3px solid var(--bg); box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+    .pdot.win { background: var(--accent); width: 22px; height: 22px; border-radius: 11px; }
+    .tgt { width: 44px; height: 44px; border-radius: 22px; background: rgba(245,165,36,0.16); border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; }
+    .tgt span { width: 12px; height: 12px; border-radius: 6px; background: var(--accent); }
+    .preview { width: 22px; height: 22px; border-radius: 11px; background: transparent; border: 3px dashed var(--accent); }
+    .leaflet-tooltip.tag { background: var(--glass-strong); color: var(--text); border: 1px solid var(--line-2); border-radius: 10px; padding: 5px 10px; font-size: 14px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+    .leaflet-tooltip.tag .km { color: var(--muted); font-weight: 600; margin-left: 4px; }
+    .leaflet-tooltip.tag.win { border-color: var(--accent); }
+    .leaflet-tooltip.tag.win .km { color: var(--accent); }
+    .leaflet-tooltip.tag-target { background: var(--accent); color: #111; border: none; border-radius: 12px; padding: 7px 14px; font-size: 17px; font-weight: 800; }
+    .leaflet-tooltip.tag::before, .leaflet-tooltip.tag-target::before { display: none; }
+
+    /* Control panel: floating card on wide screens, bottom sheet on phones */
+    #panel { position: fixed; z-index: 1000; display: flex; flex-direction: column; background: var(--glass-strong); }
+    #grabber { display: none; }
+    .panel-head { display: flex; align-items: center; gap: 10px; padding: 18px 18px 0; }
+    .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    #roundLabel { font-size: 13px; font-weight: 600; color: var(--muted); }
+    #targetLabel { font-size: 22px; font-weight: 800; letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .icon-btn { width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--line-2); background: var(--fill); display: flex; align-items: center; justify-content: center; color: var(--text); padding: 0; }
+    .icon-btn:hover { background: rgba(255,255,255,0.1); }
+
+    #menu { position: absolute; z-index: 20; top: 70px; right: 14px; width: 240px; border-radius: 16px; padding: 6px; display: flex; flex-direction: column; background: #1C2129; border: 1px solid var(--line-2); box-shadow: 0 12px 30px rgba(0,0,0,0.6); }
+    #menu button { height: 44px; border: none; background: transparent; color: var(--text); text-align: left; padding: 0 12px; border-radius: 10px; font-size: 15px; font-weight: 500; }
+    #menu button:hover { background: var(--fill); }
+    #menu button.danger { color: var(--danger); }
+    #menu hr { border: none; height: 1px; background: var(--line); margin: 4px 6px; }
+
+    .action-bar { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px 0; }
+    .status-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--muted); }
+    .live { display: flex; align-items: center; gap: 8px; }
+    .live i { width: 8px; height: 8px; border-radius: 4px; background: var(--good); display: block; }
+    .live.none i { background: var(--dim); }
+    #progress { display: flex; gap: 4px; }
+    #progress span { flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.12); }
+    #progress span.on { background: var(--accent); }
+    .btn-primary { height: 56px; border-radius: 16px; border: none; background: var(--accent); color: #111; font-size: 17px; font-weight: 800; transition: transform .1s ease; }
+    .btn-primary:active { transform: scale(0.98); }
+    .btn-primary:disabled { background: rgba(255,255,255,0.1); color: #8B93A0; cursor: default; }
+    .btn-secondary { height: 48px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--fill); color: var(--text); font-size: 15px; font-weight: 600; }
+    .btn-secondary:hover { background: rgba(255,255,255,0.1); }
+    #photoSheet { position: fixed; inset: 0; z-index: 9990; background: rgba(0,0,0,0.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .ps-card { width: 100%; max-width: 620px; max-height: calc(100vh - 32px); overflow-y: auto; border-radius: 24px; padding: 18px; display: flex; flex-direction: column; gap: 12px; background: #161A21; border: 1px solid var(--line-2); box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+    .ps-head { display: flex; gap: 14px; align-items: center; }
+    .ps-head img { width: 96px; height: 72px; object-fit: cover; border-radius: 12px; background: #000; flex-shrink: 0; }
+    .ps-head h3 { margin: 0 0 4px; font-size: 19px; font-weight: 800; }
+    #psStatus { margin: 0; font-size: 14px; line-height: 1.4; color: var(--muted); }
+    #psStatus.found { color: var(--good); }
+    #psStatus.ask { color: var(--accent); }
+    #psMap { height: min(44vh, 340px); border-radius: 16px; overflow: hidden; border: 1px solid var(--line-2); }
+    #psMap.need { box-shadow: 0 0 0 3px rgba(245,165,36,0.55); }
+    #psUpload { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; min-height: 20px; }
+    #psUpload.ok { color: var(--good); }
+    #psUpload.err { color: var(--danger); }
+    #psUpload button { height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--fill); color: var(--text); font-size: 13px; font-weight: 600; }
+    .photo-pick { display: flex; align-items: center; gap: 10px; }
+    .photo-pick label.btn-secondary { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; height: 48px; }
+    .photo-pick input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .photo-thumb { position: relative; width: 64px; height: 48px; border-radius: 10px; overflow: hidden; flex-shrink: 0; background: #000; border: 1px solid var(--line-2); }
+    .photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .photo-thumb button { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 11px; border: none; background: rgba(0,0,0,0.7); color: #fff; font-size: 13px; line-height: 1; padding: 0; }
+    .photo-note { font-size: 13px; color: var(--muted); line-height: 1.4; }
+    .prow .ph { font-size: 11px; font-weight: 800; color: #111; background: var(--player); border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: 1px; }
+    .hall-rec { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .hall-rec div { border-radius: 12px; padding: 10px; background: rgba(255,255,255,0.05); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .hall-rec small { color: var(--muted); font-size: 12px; font-weight: 600; }
+    .hall-rec b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hall-rec span { font-size: 12px; color: var(--accent); font-weight: 700; }
+    .cd-row { display: flex; gap: 8px; align-items: center; }
+    .seg { display: flex; padding: 3px; border-radius: 12px; background: rgba(255,255,255,0.07); }
+    .seg button { height: 38px; min-width: 44px; padding: 0 8px; border: none; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; }
+    .seg button[aria-pressed="true"] { background: #2A303A; color: var(--text); }
+    .cd-row .btn-secondary { flex: 1; height: 44px; font-variant-numeric: tabular-nums; }
+    .cd-row .btn-secondary.running { border-color: var(--accent); color: var(--accent); }
+    .btn-text-danger { height: 44px; border: none; background: transparent; color: var(--danger); font-size: 14px; font-weight: 600; align-self: center; }
+
+    .tabs { display: flex; margin: 16px 18px 0; padding: 3px; border-radius: 12px; background: rgba(255,255,255,0.07); }
+    .tabs button { flex: 1; height: 38px; border-radius: 10px; border: none; background: transparent; color: var(--muted); font-size: 14px; font-weight: 600; }
+    .tabs button[aria-selected="true"] { background: #2A303A; color: var(--text); font-weight: 700; }
+
+    .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 18px; }
+    .tab-view { display: flex; flex-direction: column; gap: 10px; }
+    .section-title { display: flex; justify-content: space-between; align-items: baseline; font-size: 17px; font-weight: 700; margin-top: 2px; }
+    .section-title small { font-size: 13px; color: var(--muted); font-weight: 500; }
+    .rows { display: flex; flex-direction: column; gap: 2px; }
+    .row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid transparent; }
+    .row .pos { width: 22px; color: var(--muted); font-weight: 700; }
+    .row .nm { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row .km { color: var(--muted); font-size: 14px; }
+    .row .pts { width: 44px; text-align: right; font-weight: 800; }
+    .row.win { background: rgba(245,165,36,0.14); border-color: rgba(245,165,36,0.4); }
+    .row.win .pos, .row.win .pts { color: var(--accent); }
+    .row.hidden-pin { color: var(--dim); }
+    .row .ok { width: 18px; height: 18px; color: var(--good); }
+    .empty { color: var(--muted); font-size: 14px; padding: 10px 12px; line-height: 1.4; }
+    .hint { font-size: 13px; color: var(--dim); text-align: center; }
+
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+    .input { height: 48px; width: 100%; border-radius: 12px; border: 1px solid var(--line-2); background: #0F1318; color: var(--text); padding: 0 14px; font-size: 16px; }
+    .input:focus { border-color: var(--accent); outline: none; }
+    .inline { display: flex; gap: 8px; }
+    .inline .input { flex: 1; min-width: 0; }
+    .inline .btn-secondary { padding: 0 16px; flex-shrink: 0; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip { height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--line-2); background: var(--fill); color: var(--text); font-size: 14px; font-weight: 600; }
+    .chip:hover { background: rgba(255,255,255,0.1); }
+    #pickBtn.on, #edPickBtn.on { background: var(--accent); color: #111; border-color: var(--accent); }
+    .chip.removable::after { content: " ×"; color: var(--danger); font-weight: 800; }
+    .chips-tools { display: flex; gap: 8px; }
+    .chips-tools button { flex: 1; height: 40px; font-size: 14px; }
+    .link-btn { border: none; background: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 4px 0; min-height: 32px; }
+
+    /* Game plan */
+    .plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .stepper { display: flex; align-items: center; gap: 6px; }
+    .stepper button { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--fill); color: var(--text); font-size: 20px; font-weight: 700; }
+    .stepper output { min-width: 40px; text-align: center; font-size: 22px; font-weight: 800; }
+    .prow { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 8px 6px 12px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--line); }
+    .prow .rn { width: 22px; font-weight: 800; color: var(--muted); }
+    .prow .pn { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .prow .pn b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .prow .pn b.masked { color: var(--dim); font-weight: 500; }
+    .prow .pn b.missing { color: var(--danger); font-weight: 500; }
+    .prow .st { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .prow .st.live { color: var(--good); }
+    .prow .st.next { color: var(--accent); }
+    .prow.done { opacity: 0.55; }
+    .mini { width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; border: 1px solid var(--line-2); background: var(--fill); color: var(--text); display: flex; align-items: center; justify-content: center; padding: 0; font-size: 13px; font-weight: 700; }
+    .mini:disabled { opacity: 0.3; cursor: default; }
+    .editor { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; border: 1px solid rgba(245,165,36,0.45); background: rgba(245,165,36,0.06); }
+    .editor h4 { margin: 0; font-size: 16px; }
+    .found { font-size: 13px; color: var(--good); min-height: 18px; }
+
+    /* Final results */
+    #finale { position: fixed; inset: 0; z-index: 1500; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5,7,10,0.78); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    .finale-card { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 22px; align-items: center; text-align: center; }
+    .finale-card h2 { margin: 0; font-size: clamp(30px, 5vw, 52px); font-weight: 800; letter-spacing: -1px; }
+    .podium { display: flex; align-items: flex-end; justify-content: center; gap: 12px; width: 100%; }
+    .step { flex: 1; max-width: 210px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .step .who { font-size: clamp(16px, 2.4vw, 24px); font-weight: 800; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .step .meta { font-size: 14px; color: var(--muted); }
+    .step .block { width: 100%; border-radius: 16px 16px 6px 6px; display: flex; align-items: flex-start; justify-content: center; padding-top: 12px; font-size: 30px; font-weight: 800; background: rgba(255,255,255,0.08); border: 1px solid var(--line-2); }
+    .step.p1 .block { height: 170px; background: var(--accent); color: #111; border: none; }
+    .step.p2 .block { height: 120px; }
+    .step.p3 .block { height: 90px; }
+    .finale-rest { width: 100%; max-width: 480px; }
+    .finale-btns { display: flex; gap: 10px; }
+    .finale-btns button { padding: 0 22px; }
+
+    @media (min-width: 768px) {
+      #panel { top: 16px; left: 16px; width: 380px; max-height: calc(100% - 32px); border-radius: 24px; }
+    }
+    @media (max-width: 767px) {
+      #panel { left: 8px; right: 8px; bottom: 8px; max-height: 72vh; border-radius: 28px; padding-bottom: var(--safe-bottom); }
+      #grabber { display: flex; align-self: center; width: 64px; height: 22px; border: none; background: transparent; align-items: center; justify-content: center; padding: 0; margin-top: 4px; }
+      #grabber span { width: 36px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.22); display: block; }
+      .panel-head { padding-top: 6px; }
+      #panel.collapsed .tabs, #panel.collapsed .panel-body { display: none; }
+      #panel.collapsed .action-bar { padding-bottom: 4px; }
+      #keysHint { display: none; }
+    }
+
+    /* Projector mode */
+    body.projector #panel { display: none; }
+    #projTitle, #projBar { display: none; }
+    body.projector #projTitle { display: flex; position: fixed; z-index: 1000; top: var(--safe-top); left: 50%; transform: translateX(-50%); height: 52px; padding: 0 22px; border-radius: 26px; align-items: center; gap: 12px; font-size: 20px; font-weight: 800; white-space: nowrap; }
+    #projTitle small { font-size: 15px; color: var(--muted); font-weight: 600; }
+    body.projector #projBar { display: flex; position: fixed; z-index: 1000; bottom: var(--safe-bottom); left: 50%; transform: translateX(-50%); padding: 8px; border-radius: 30px; gap: 8px; align-items: center; opacity: 0.35; transition: opacity .2s ease; }
+    body.projector #projBar:hover, body.projector #projBar:focus-within { opacity: 1; }
+    #projBar .btn-primary { height: 44px; border-radius: 22px; padding: 0 22px; font-size: 15px; }
+
+    /* Winner banner + toast */
+    #banner { position: fixed; z-index: 1100; top: calc(var(--safe-top) + 70px); left: 50%; transform: translate(-50%, -10px); opacity: 0; pointer-events: none; padding: 16px 28px; border-radius: 22px; text-align: center; border: 1px solid rgba(245,165,36,0.5); transition: opacity .35s ease, transform .35s ease; }
+    #banner.show { opacity: 1; transform: translate(-50%, 0); }
+    #bannerTitle { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; color: var(--accent); }
+    #bannerSub { font-size: 15px; color: var(--muted); margin-top: 4px; }
+    @media (min-width: 768px) { body:not(.projector) #banner { left: calc(50% + 200px); } }
+    #toast { position: fixed; z-index: 1200; left: 50%; bottom: calc(var(--safe-bottom) + 24px); transform: translate(-50%, 10px); opacity: 0; pointer-events: none; padding: 12px 18px; border-radius: 16px; font-size: 15px; font-weight: 600; max-width: calc(100% - 32px); text-align: center; transition: opacity .25s ease, transform .25s ease; }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    @media (max-width: 767px) { #toast { bottom: auto; top: calc(var(--safe-top) + 8px); } }
+
+    /* Modal */
+    #modal { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .modal-card { width: 100%; max-width: 400px; border-radius: 24px; padding: 22px; display: flex; flex-direction: column; gap: 14px; background: #161A21; border: 1px solid var(--line-2); box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+    #modalTitle { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
+    #modalMessage { margin: 0; font-size: 15px; color: var(--muted); line-height: 1.45; }
+    .modal-btns { display: flex; gap: 10px; }
+    .modal-btns button { flex: 1; }
+    #modalOk.danger { background: var(--danger); color: #111; }
+
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+  </style>
+</head>
+<body>
+  <div id="map" aria-label="Game map"></div>
+
+  <section id="panel" class="glass" aria-label="Host controls">
+    <button type="button" id="grabber" aria-label="Collapse controls" aria-expanded="true"><span></span></button>
+    <div class="panel-head">
+      <div class="titles">
+        <div id="roundLabel">Round 1</div>
+        <div id="targetLabel">Loading…</div>
+      </div>
+      <button type="button" class="icon-btn" id="inviteBtn" aria-label="Copy player link" title="Copy player link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="projBtn" aria-label="Projector mode" title="Projector mode (P)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="menuBtn" aria-label="More actions" aria-haspopup="true" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+      </button>
+    </div>
+    <div id="menu" role="menu" hidden>
+      <button type="button" role="menuitem" data-act="tv">Open TV screen</button>
+      <button type="button" role="menuitem" data-act="howto">Play how-to on TV</button>
+      <button type="button" role="menuitem" data-act="invite">Copy player link</button>
+      <button type="button" role="menuitem" data-act="refresh">Refresh now</button>
+      <hr>
+      <button type="button" role="menuitem" data-act="clearRound" class="danger">Clear this round’s pins</button>
+      <button type="button" role="menuitem" data-act="resetBoard" class="danger">Reset leaderboard</button>
+    </div>
+
+    <div class="action-bar">
+      <div class="status-line">
+        <span class="live none" id="liveCount"><i></i><span>No pins yet</span></span>
+        <span id="stepLabel"></span>
+      </div>
+      <div id="progress" hidden></div>
+      <button type="button" class="btn-primary" id="primaryBtn" disabled>Waiting for pins</button>
+      <div class="cd-row" id="cdRow" hidden>
+        <div class="seg" id="cdSecs" role="group" aria-label="Countdown length">
+          <button type="button" data-s="10" aria-pressed="false">10s</button>
+          <button type="button" data-s="20" aria-pressed="true">20s</button>
+          <button type="button" data-s="30" aria-pressed="false">30s</button>
+          <button type="button" data-s="60" aria-pressed="false">60s</button>
+        </div>
+        <button type="button" class="btn-secondary" id="cdBtn">Start countdown</button>
+      </div>
+      <button type="button" class="btn-secondary" id="skipBtn" hidden>Skip to target and winner</button>
+      <div class="hint" id="keysHint">Space, → or a clicker: next step. C: countdown. H: how-to on TV. P: projector mode.</div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Host sections">
+      <button type="button" role="tab" id="tab-round" aria-selected="true" aria-controls="view-round">Round</button>
+      <button type="button" role="tab" id="tab-target" aria-selected="false" aria-controls="view-target">Target</button>
+      <button type="button" role="tab" id="tab-game" aria-selected="false" aria-controls="view-game">Game</button>
+      <button type="button" role="tab" id="tab-scores" aria-selected="false" aria-controls="view-scores">Scores</button>
+    </div>
+
+    <div class="panel-body">
+      <div class="tab-view" id="view-round" role="tabpanel" aria-labelledby="tab-round">
+        <div class="section-title"><span id="roundListTitle">Who’s in</span><small id="roundListSub"></small></div>
+        <div class="rows" id="roundRows"><div class="empty">Share the player link. Pins appear here as players lock in.</div></div>
+      </div>
+
+      <div class="tab-view" id="view-target" role="tabpanel" aria-labelledby="tab-target" hidden>
+        <button type="button" class="btn-secondary" id="pickBtn">Pick a spot on the map</button>
+        <div class="field">
+          <label for="tName">Place name</label>
+          <div class="inline">
+            <input class="input" type="text" id="tName" placeholder="e.g. Reykjavik, Iceland" autocomplete="off" enterkeyhint="search">
+            <button type="button" class="btn-secondary" id="searchBtn">Find</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="plan-head"><label>My places</label><button type="button" class="link-btn" id="editPlacesBtn">Edit</button></div>
+          <div class="chips" id="presets"><span class="hint">Loading…</span></div>
+          <button type="button" class="btn-secondary" id="savePlaceBtn">Save this place to My places</button>
+        </div>
+        <div class="field">
+          <label>Photo round (optional)</label>
+          <div class="photo-pick">
+            <label class="btn-secondary" for="tPhotoFile"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span id="tPhotoLbl">Add a photo</span></label>
+            <input type="file" id="tPhotoFile" accept="image/*">
+            <div class="photo-thumb" id="tPhotoThumb" hidden><img id="tPhotoImg" alt="Photo for this round"><button type="button" id="tPhotoRemove" aria-label="Remove photo">×</button></div>
+          </div>
+          <div class="photo-note" id="tPhotoNote">Players see the photo instead of the place name, and the name appears at the reveal. If the photo has its location saved, that’s used; if not, you’re asked to tap the spot on a map.</div>
+        </div>
+        <div class="inline">
+          <div class="field" style="flex:1;min-width:0"><label for="tLat">Latitude</label><input class="input" type="number" step="any" id="tLat" inputmode="decimal"></div>
+          <div class="field" style="flex:1;min-width:0"><label for="tLng">Longitude</label><input class="input" type="number" step="any" id="tLng" inputmode="decimal"></div>
+        </div>
+        <button type="button" class="btn-primary" id="setTargetBtn">Set as target</button>
+      </div>
+
+      <div class="tab-view" id="view-game" role="tabpanel" aria-labelledby="tab-game" hidden>
+        <div id="planEmpty">
+          <div class="section-title"><span>Plan a game</span></div>
+          <p class="empty" style="padding:4px 0 8px">Set every round’s place in advance. During the game, one tap sends the next place to every phone.</p>
+          <div class="plan-head">
+            <span style="font-weight:600">Rounds</span>
+            <div class="stepper">
+              <button type="button" id="rcMinus" aria-label="Fewer rounds">−</button>
+              <output id="rcOut" aria-live="polite">5</output>
+              <button type="button" id="rcPlus" aria-label="More rounds">+</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
+            <button type="button" class="btn-primary" id="createShuffleBtn">Create and fill from My places</button>
+            <button type="button" class="btn-secondary" id="createBlankBtn">Create empty rounds</button>
+          </div>
+        </div>
+
+        <div id="planBody" hidden>
+          <div class="plan-head">
+            <div class="section-title" style="margin:0"><span id="planTitle">Game plan</span></div>
+            <button type="button" class="btn-secondary" id="maskBtn" style="height:40px;padding:0 14px;font-size:14px" aria-pressed="false">Show places</button>
+          </div>
+          <div class="hint" style="text-align:left" id="planHint">Places stay hidden so the projector can’t spoil them.</div>
+          <div class="rows" id="planRows"></div>
+          <div id="editorSlot"></div>
+          <div class="chips-tools">
+            <button type="button" class="btn-secondary" id="addRoundBtn">Add round</button>
+            <button type="button" class="btn-secondary" id="shuffleBtn">Fill empty from My places</button>
+          </div>
+          <button type="button" class="btn-text-danger" id="clearPlanBtn">Delete this plan</button>
+        </div>
+      </div>
+
+      <div class="tab-view" id="view-scores" role="tabpanel" aria-labelledby="tab-scores" hidden>
+        <div class="section-title"><span>Leaderboard</span><small id="scoresSub"></small></div>
+        <div class="rows" id="scoreRows"><div class="empty">Loading scores…</div></div>
+        <button type="button" class="btn-secondary" id="finaleBtn">Show final results</button>
+        <div class="section-title" style="margin-top:12px"><span>Hall of fame</span><small>All saved rounds</small></div>
+        <div id="hallBox"><div class="empty">Loading…</div></div>
+        <button type="button" class="btn-text-danger" id="resetBoardBtn">Reset leaderboard</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="projTitle" class="glass"><small id="projRound">Round 1</small><span id="projTarget">…</span></div>
+  <div id="projBar" class="glass">
+    <button type="button" class="btn-secondary" id="projCd" style="height:44px;border-radius:22px;padding:0 16px">Countdown</button>
+    <button type="button" class="btn-primary" id="projNext">Next</button>
+    <button type="button" class="icon-btn" id="projExit" aria-label="Show controls" title="Show controls (Esc)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><path d="M4 4l6 6M20 4l-6 6M4 20l6-6M20 20l-6-6"/></svg>
+    </button>
+  </div>
+
+  <div id="finale" hidden role="dialog" aria-modal="true" aria-labelledby="finaleTitle">
+    <div class="finale-card">
+      <h2 id="finaleTitle">Final results</h2>
+      <div class="podium" id="podium"></div>
+      <div class="rows finale-rest" id="finaleRest"></div>
+      <div class="finale-btns"><button type="button" class="btn-secondary" id="finaleClose">Close</button></div>
+    </div>
+  </div>
+
+  <div id="banner" class="glass" role="status" aria-live="polite"><div id="bannerTitle"></div><div id="bannerSub"></div></div>
+  <div id="toast" class="glass" role="status" aria-live="polite"></div>
+
+  <div id="photoSheet" hidden role="dialog" aria-modal="true" aria-labelledby="psTitle">
+    <div class="ps-card">
+      <div class="ps-head">
+        <img id="psThumb" alt="The chosen photo">
+        <div><h3 id="psTitle">Where was this photo taken?</h3><p id="psStatus">Reading the photo…</p></div>
+      </div>
+      <div id="psMap" aria-label="Map: tap where the photo was taken"></div>
+      <div class="inline">
+        <input class="input" type="text" id="psSearch" placeholder="Or search for the place" autocomplete="off" enterkeyhint="search" aria-label="Search for the place">
+        <button type="button" class="btn-secondary" id="psFind">Find</button>
+      </div>
+      <div class="field">
+        <label for="psName">Place name (shown at the reveal)</label>
+        <input class="input" type="text" id="psName" autocomplete="off">
+      </div>
+      <div id="psUpload" aria-live="polite"></div>
+      <div class="modal-btns">
+        <button type="button" class="btn-secondary" id="psCancel">Cancel</button>
+        <button type="button" class="btn-primary" id="psUse" disabled>Use this photo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <h3 id="modalTitle">Notice</h3>
+      <p id="modalMessage"></p>
+      <div class="inline" id="modalInputRow" hidden>
+        <input class="input" type="text" id="modalInput" readonly>
+        <button type="button" class="btn-secondary" id="modalCopy">Copy</button>
+      </div>
+      <div class="modal-btns">
+        <button type="button" class="btn-secondary" id="modalCancel">Cancel</button>
+        <button type="button" class="btn-primary" id="modalOk">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
+  <script>
+    var CARTO_KEY = 'YOUR_API_KEY_HERE'; // same free CARTO key as player.html
+    var reducedMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var isTouch = (window.matchMedia && matchMedia('(any-pointer: coarse)').matches) || ('ontouchstart' in window);
+    function $(id) { return document.getElementById(id); }
+    function isWide() { return window.innerWidth >= 768; }
+    function esc(v) {
+      return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function km(d) { return Math.round(d).toLocaleString('en-GB') + ' km'; }
+
+    // ---------- Map ----------
+    var map = L.map('map', { zoomControl: false, attributionControl: false, worldCopyJump: true, minZoom: 2, maxZoom: 18 }).setView([20, 0], 2);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=' + CARTO_KEY, {
+      maxZoom: 18, subdomains: 'abcd', attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+    }).addTo(map);
+    L.control.attribution({ position: isWide() ? 'bottomright' : 'topright', prefix: false }).addTo(map);
+    if (!isTouch) L.control.zoom({ position: 'bottomright' }).addTo(map);
+    var pinsLayer = L.layerGroup().addTo(map);
+    var previewMarker = null;
+    setTimeout(function () { map.invalidateSize(); }, 300);
+    window.addEventListener('resize', function () { map.invalidateSize(); });
+
+    function playerIcon(win) { return L.divIcon({ className: '', html: '<div class="pdot' + (win ? ' win' : '') + '"></div>', iconSize: win ? [22, 22] : [18, 18], iconAnchor: win ? [11, 11] : [9, 9] }); }
+    var targetIcon = L.divIcon({ className: '', html: '<div class="tgt"><span></span></div>', iconSize: [44, 44], iconAnchor: [22, 22] });
+    var previewIcon = L.divIcon({ className: '', html: '<div class="preview"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
+
+    function mapPadding() {
+      if (document.body.classList.contains('projector')) return { paddingTopLeft: [60, 100], paddingBottomRight: [60, 100] };
+      if (isWide()) return { paddingTopLeft: [430, 90], paddingBottomRight: [60, 60] };
+      return { paddingTopLeft: [30, 120], paddingBottomRight: [30, $('panel').offsetHeight + 30] };
+    }
+    function flyTo(latlng, zoom) {
+      if (reducedMotion) map.setView(latlng, zoom); else map.flyTo(latlng, zoom, { duration: 1.4 });
+    }
+    function flyToBounds(bounds) {
+      var opts = mapPadding(); opts.maxZoom = 6;
+      if (reducedMotion) map.fitBounds(bounds, opts); else { opts.duration = 1.8; map.flyToBounds(bounds, opts); }
+    }
+
+    // ---------- State ----------
+    var gameData = { responses: [], target: { name: '', lat: 0, lng: 0 }, roundNumber: 1 };
+    var reveal = { list: null, idx: -1, targetShown: false };
+    var picking = false;
+    var targetFormFilled = false;
+
+    // ---------- Toast, banner, modal ----------
+    var toastTimer, bannerTimer;
+    function toast(msg) {
+      var t = $('toast'); t.textContent = msg; t.classList.add('show');
+      clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3000);
+    }
+    function banner(title, sub) {
+      $('bannerTitle').textContent = title; $('bannerSub').textContent = sub || '';
+      $('banner').classList.add('show');
+      clearTimeout(bannerTimer); bannerTimer = setTimeout(hideBanner, 9000);
+    }
+    function hideBanner() { $('banner').classList.remove('show'); }
+
+    var modalCb = null;
+    function showModal(title, message, opts, cb) {
+      opts = opts || {};
+      $('modalTitle').textContent = title;
+      $('modalMessage').textContent = message;
+      $('modalInputRow').hidden = !opts.input;
+      $('modalInput').value = opts.input || '';
+      $('modalCopy').textContent = 'Copy';
+      $('modalCancel').hidden = !opts.confirm;
+      $('modalOk').textContent = opts.okText || 'OK';
+      $('modalOk').classList.toggle('danger', !!opts.danger);
+      modalCb = cb || null;
+      $('modal').hidden = false;
+      setTimeout(function () { (opts.confirm ? $('modalCancel') : $('modalOk')).focus(); }, 50);
+    }
+    function closeModal(ok) {
+      $('modal').hidden = true;
+      var cb = modalCb; modalCb = null;
+      if (cb && ok) cb();
+    }
+    $('modalOk').onclick = function () { closeModal(true); };
+    $('modalCancel').onclick = function () { closeModal(false); };
+    $('modal').addEventListener('click', function (e) { if (e.target === $('modal')) closeModal(false); });
+    $('modalCopy').onclick = function () {
+      var inp = $('modalInput'), done = function () { $('modalCopy').textContent = 'Copied'; };
+      inp.select();
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(inp.value).then(done, function () { document.execCommand('copy'); done(); });
+        else { document.execCommand('copy'); done(); }
+      } catch (e) { done(); }
+    };
+
+    // ---------- Panel: tabs, collapse, menu, projector ----------
+    function switchTab(name) {
+      try { sessionStorage.setItem('hog_host_tab', name); } catch (e) {}
+      ['round', 'target', 'game', 'scores'].forEach(function (t) {
+        $('tab-' + t).setAttribute('aria-selected', String(t === name));
+        $('view-' + t).hidden = t !== name;
+      });
+      setCollapsed(false);
+      if (name === 'scores') { loadLeaderboard(); loadHall(); }
+      if (name === 'game') renderPlan();
+    }
+    $('tab-round').onclick = function () { switchTab('round'); };
+    $('tab-target').onclick = function () { switchTab('target'); };
+    $('tab-game').onclick = function () { switchTab('game'); };
+    $('tab-scores').onclick = function () { switchTab('scores'); };
+
+    function setCollapsed(c) {
+      $('panel').classList.toggle('collapsed', c);
+      $('grabber').setAttribute('aria-expanded', String(!c));
+      $('grabber').setAttribute('aria-label', c ? 'Expand controls' : 'Collapse controls');
+    }
+    $('grabber').onclick = function () { setCollapsed(!$('panel').classList.contains('collapsed')); };
+    (function () {
+      var y0 = null, head = $('panel');
+      head.addEventListener('touchstart', function (e) {
+        if (e.target.closest('.panel-body') && $('panel').querySelector('.panel-body').scrollTop > 0) { y0 = null; return; }
+        y0 = e.touches[0].clientY;
+      }, { passive: true });
+      head.addEventListener('touchend', function (e) {
+        if (y0 === null || isWide()) return;
+        var dy = e.changedTouches[0].clientY - y0;
+        if (dy > 50) setCollapsed(true); else if (dy < -50) setCollapsed(false);
+        y0 = null;
+      }, { passive: true });
+    })();
+
+    function setMenu(open) { $('menu').hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open)); }
+    $('menuBtn').onclick = function (e) { e.stopPropagation(); setMenu($('menu').hidden); };
+    document.addEventListener('click', function (e) { if (!$('menu').hidden && !$('menu').contains(e.target)) setMenu(false); });
+    $('menu').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      setMenu(false);
+      var a = b.getAttribute('data-act');
+      if (a === 'invite') copyPlayerLink();
+      else if (a === 'tv') openTvLink();
+      else if (a === 'howto') playHowTo();
+      else if (a === 'refresh') { loadData(); loadLeaderboard(); toast('Refreshed'); }
+      else if (a === 'clearRound') confirmClearRound();
+      else if (a === 'resetBoard') confirmResetBoard();
+    });
+    $('inviteBtn').onclick = copyPlayerLink;
+
+    function setProjector(on) {
+      document.body.classList.toggle('projector', on);
+      try { sessionStorage.setItem('hog_host_proj', on ? '1' : '0'); } catch (e) {}
+      setMenu(false);
+      setTimeout(function () { map.invalidateSize(); }, 50);
+      if (on) { try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) {} }
+      else { try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {}); } catch (e) {} }
+    }
+    $('projBtn').onclick = function () { setProjector(true); };
+    $('projExit').onclick = function () { setProjector(false); };
+    $('projNext').onclick = nextStep;
+
+    document.addEventListener('keydown', function (e) {
+      var tag = (e.target && e.target.tagName) || '';
+      if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+      if (!$('photoSheet').hidden) { if (e.key === 'Escape') closePhotoSheet(); return; }
+      if (!$('modal').hidden) { if (e.key === 'Escape') closeModal(false); return; }
+      if (!$('finale').hidden && e.key === 'Escape') { hideFinale(); return; }
+      var proj = document.body.classList.contains('projector');
+      var isNext = e.key === ' ' || e.key === 'ArrowRight' || e.key === 'PageDown' || (proj && e.key === 'Enter');
+      if (isNext) {
+        if (!proj && tag === 'BUTTON' && e.key === ' ') return; // let Space press the focused button
+        e.preventDefault(); nextStep();
+      } else if (e.key === 'h' || e.key === 'H') {
+        playHowTo();
+      } else if (e.key === 'c' || e.key === 'C') {
+        toggleCountdown();
+      } else if (e.key === 'p' || e.key === 'P') {
+        setProjector(!document.body.classList.contains('projector'));
+      } else if (e.key === 'Escape') {
+        if (!$('menu').hidden) setMenu(false);
+        else if (document.body.classList.contains('projector')) setProjector(false);
+      }
+    });
+
+    // ---------- Data ----------
+    // ---------- Pick up exactly where we were after a reload ----------
+    var restored = false;
+    function restoreShow(sh) {
+      if (restored || !sh) return;
+      restored = true;
+      var list = sh.list || [];
+      if ((sh.phase === 'revealing' || sh.phase === 'target') && list.length) {
+        reveal.list = list;
+        reveal.idx = Math.max(0, Math.min(sh.idx, list.length - 1));
+        if (sh.phase === 'target') {
+          reveal.idx = list.length - 1;
+          showTarget(true);
+        } else {
+          drawRevealedPins();
+          var p = list[reveal.idx];
+          map.setView([p.lat, p.lng], 5);
+        }
+        toast(sh.phase === 'target' ? 'Back on the winner reveal' : 'Back in the reveal: ' + (reveal.idx + 1) + ' of ' + list.length + ' shown');
+      } else if (sh.phase === 'final') {
+        showFinale(true);
+      }
+    }
+    try {
+      if (sessionStorage.getItem('hog_host_proj') === '1') document.body.classList.add('projector');
+    } catch (e) {}
+
+    function loadData() {
+      google.script.run
+        .withSuccessHandler(function (d) {
+          if (!d) return;
+          gameData = d;
+          if (!gameData.responses) gameData.responses = [];
+          syncCountdownFromServer(d.show);
+          restoreShow(d.show);
+          renderHeader();
+          if (!targetFormFilled && d.target && d.target.name) {
+            $('tName').value = d.target.name; $('tLat').value = d.target.lat; $('tLng').value = d.target.lng;
+            targetFormFilled = true;
+          }
+          renderRound();
+        })
+        .withFailureHandler(function (err) { console.error('Failed to load game data:', err); })
+        .getGameData();
+    }
+
+    function renderHeader() {
+      var n = gameData.roundNumber || 1, name = gameData.target.name || 'No target yet';
+      $('roundLabel').textContent = 'Round ' + n;
+      $('targetLabel').textContent = name;
+      $('projRound').textContent = 'Round ' + n;
+      $('projTarget').textContent = (gameData.target.photoId && !reveal.targetShown) ? 'Where was this photo taken?' : name;
+      var c = gameData.responses.length;
+      $('liveCount').classList.toggle('none', c === 0);
+      $('liveCount').querySelector('span').textContent = c === 0 ? 'No pins yet' : (c === 1 ? '1 pin in' : c + ' pins in');
+    }
+
+    function primaryLabel() {
+      if (reveal.targetShown) return 'Save scores, next round';
+      if (!reveal.list) {
+        if (gameData.responses.length) return 'Start the reveal';
+        if (canStartPlanned()) return 'Start round ' + (gameData.roundNumber || 1);
+        if (planFinished()) return 'Show final results';
+        return 'Waiting for pins';
+      }
+      if (reveal.idx < reveal.list.length - 1) return 'Reveal next pin';
+      return 'Reveal target and winner';
+    }
+
+    function renderRound() {
+      var list = reveal.list, label = primaryLabel();
+      $('primaryBtn').textContent = label;
+      $('projNext').textContent = label;
+      var hasPins = !!list || gameData.responses.length > 0;
+      var canGo = reveal.targetShown || hasPins || canStartPlanned() || planFinished();
+      $('primaryBtn').disabled = !canGo;
+      $('projNext').disabled = !canGo;
+      $('skipBtn').hidden = reveal.targetShown || !hasPins || (list && reveal.idx >= list.length - 1);
+      var cdAllowed = !list && !reveal.targetShown && !!gameData.target.name && !canStartPlanned() && !planFinished();
+      $('cdRow').hidden = !cdAllowed;
+      $('projCd').hidden = !cdAllowed;
+      renderCountdown();
+
+      var prog = $('progress');
+      if (list) {
+        prog.hidden = false;
+        var segs = '';
+        for (var i = 0; i < list.length; i++) segs += '<span class="' + (i <= reveal.idx ? 'on' : '') + '"></span>';
+        prog.innerHTML = segs;
+        $('stepLabel').textContent = reveal.targetShown ? 'Winner revealed' : (reveal.idx + 1) + ' of ' + list.length + ' revealed';
+      } else {
+        prog.hidden = true; prog.innerHTML = '';
+        var left = plan.rounds.filter(function (r) { return r.status === 'pending'; }).length;
+        $('stepLabel').textContent = plan.rounds.length ? (left ? left + (left === 1 ? ' planned round left' : ' planned rounds left') : 'Plan complete') : '';
+      }
+
+      var rows = $('roundRows'), html = '';
+      if (!list) {
+        $('roundListTitle').textContent = 'Who’s in';
+        $('roundListSub').textContent = 'Order stays hidden until the reveal';
+        var names = gameData.responses.map(function (r) { return r.name; }).sort(function (a, b) { return a.localeCompare(b); });
+        if (!names.length) html = '<div class="empty">Share the player link. Pins appear here as players lock in.</div>';
+        names.forEach(function (nm) {
+          html += '<div class="row"><span class="nm">' + esc(nm) + '</span><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-label="Locked in"><path d="M5 12l5 5L19 7"/></svg></div>';
+        });
+      } else {
+        $('roundListTitle').textContent = 'Reveal';
+        $('roundListSub').textContent = 'Furthest first';
+        for (var j = 0; j <= reveal.idx; j++) {
+          var p = list[j], win = reveal.targetShown && j === list.length - 1;
+          html += '<div class="row' + (win ? ' win' : '') + '"><span class="pos">' + (list.length - j) + '</span><span class="nm">' + esc(p.name) + '</span><span class="km">' + esc(km(p.distance)) + '</span><span class="pts">+' + esc(p.score) + '</span></div>';
+        }
+        var left = list.length - 1 - reveal.idx;
+        if (left > 0) html += '<div class="row hidden-pin"><span class="nm">' + left + (left === 1 ? ' pin' : ' pins') + ' still hidden</span></div>';
+        var extra = gameData.responses.length - list.length;
+        if (extra > 0) html += '<div class="empty">' + extra + ' more locked in after the reveal started. They count when you start the next reveal.</div>';
+      }
+      rows.innerHTML = html;
+    }
+
+    // ---------- TV sync (latest state wins, one call at a time) ----------
+    var showSync = { busy: false, pending: null };
+    function syncShow(state) { showSync.pending = state; pumpShow(); }
+    function pumpShow() {
+      if (showSync.busy || !showSync.pending) return;
+      var s = showSync.pending; showSync.pending = null; showSync.busy = true;
+      google.script.run
+        .withSuccessHandler(function () { showSync.busy = false; pumpShow(); })
+        .withFailureHandler(function (err) { showSync.busy = false; console.error('TV sync failed:', err); pumpShow(); })
+        .setShowState(s);
+    }
+    function tvList() {
+      return (reveal.list || []).map(function (p) { return { name: p.name, lat: p.lat, lng: p.lng, distance: p.distance, score: p.score }; });
+    }
+    function openTvLink() {
+      if (window.HOG_STANDALONE) { showModal('Open the TV screen', 'Open this link in the TV’s web browser, or on a laptop plugged into the TV, then press Start the show. It shows the join QR code, the countdown, the reveal and the scores, never the plan.', { input: appUrl('tv.html'), okText: 'Done' }); return; }
+      google.script.run
+        .withSuccessHandler(function (cfg) {
+          showModal('Open the TV screen', 'Open this link in the TV’s web browser, or on a laptop plugged into the TV, then press Start the show. It shows the join QR code, the countdown, the reveal and the scores, never the plan.', { input: cfg.tvUrl, okText: 'Done' });
+        })
+        .withFailureHandler(function (err) { toast('Couldn’t get the TV link: ' + err.message); })
+        .getTvSetup();
+    }
+
+    // ---------- Countdown ----------
+    var cdLen = 20, cdEnd = null, cdBusy = false;
+    try { var savedLen = Number(localStorage.getItem('hog_cd_len')); if ([10, 20, 30, 60].indexOf(savedLen) > -1) cdLen = savedLen; } catch (e) {}
+    function markCdLen() {
+      Array.prototype.forEach.call($('cdSecs').querySelectorAll('button'), function (b) { b.setAttribute('aria-pressed', String(+b.getAttribute('data-s') === cdLen)); });
+    }
+    markCdLen();
+    $('cdSecs').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      cdLen = +b.getAttribute('data-s'); markCdLen();
+      try { localStorage.setItem('hog_cd_len', String(cdLen)); } catch (err) {}
+    });
+    function syncCountdownFromServer(show) {
+      if (cdBusy || !show) return;
+      if (show.countdownMs === null || show.countdownMs === undefined) { cdEnd = null; return; }
+      var end = Date.now() + show.countdownMs;
+      if (cdEnd === null || Math.abs(end - cdEnd) > 1000) cdEnd = end;
+    }
+    function renderCountdown() {
+      var btn = $('cdBtn'), left = cdEnd === null ? null : Math.max(0, cdEnd - Date.now());
+      if (left === null) { btn.textContent = 'Start countdown'; btn.classList.remove('running'); $('projCd').textContent = 'Countdown'; }
+      else if (left > 0) { var t = Math.ceil(left / 1000) + 's left, stop'; btn.textContent = t; btn.classList.add('running'); $('projCd').textContent = Math.ceil(left / 1000) + 's'; }
+      else { btn.textContent = 'Time’s up. Restart?'; btn.classList.remove('running'); $('projCd').textContent = 'Time’s up'; }
+    }
+    setInterval(function () { if (cdEnd !== null) renderCountdown(); }, 250);
+    function toggleCountdown() {
+      if ($('cdRow').hidden || cdBusy) return;
+      var running = cdEnd !== null && cdEnd > Date.now();
+      cdBusy = true;
+      if (running) {
+        google.script.run
+          .withSuccessHandler(function () { cdBusy = false; cdEnd = null; renderCountdown(); toast('Countdown stopped'); })
+          .withFailureHandler(function (err) { cdBusy = false; toast('Couldn’t stop the countdown: ' + err.message); })
+          .cancelCountdown();
+      } else {
+        google.script.run
+          .withSuccessHandler(function (r) { cdBusy = false; cdEnd = Date.now() + r.countdownMs; renderCountdown(); toast(cdLen + ' seconds to lock in'); })
+          .withFailureHandler(function (err) { cdBusy = false; toast('Couldn’t start the countdown: ' + err.message); })
+          .startCountdown(cdLen);
+      }
+    }
+    $('cdBtn').onclick = toggleCountdown;
+    $('projCd').onclick = toggleCountdown;
+
+    // ---------- Reveal flow ----------
+    function lockList() {
+      if (reveal.list) return true;
+      if (!gameData.responses.length) { toast('No pins yet'); return false; }
+      reveal.list = gameData.responses.slice();
+      reveal.idx = -1;
+      if (previewMarker) { map.removeLayer(previewMarker); previewMarker = null; }
+      return true;
+    }
+
+    function nextStep() {
+      if (!$('modal').hidden) return;
+      if (!$('finale').hidden) { hideFinale(); return; }
+      if (reveal.targetShown) { archiveAndNext(); return; }
+      if (!reveal.list && !gameData.responses.length) {
+        if (canStartPlanned()) { startPlanned(nextIdx(), false); return; }
+        if (planFinished()) { showFinale(); return; }
+      }
+      if (!lockList()) return;
+      if (reveal.idx < reveal.list.length - 1) {
+        reveal.idx++;
+        drawRevealedPins();
+        var p = reveal.list[reveal.idx];
+        flyTo([p.lat, p.lng], 5);
+        syncShow({ phase: 'revealing', list: tvList(), idx: reveal.idx });
+      } else {
+        showTarget();
+      }
+      renderRound();
+    }
+    $('primaryBtn').onclick = nextStep;
+    $('skipBtn').onclick = function () {
+      if (!lockList()) return;
+      reveal.idx = reveal.list.length - 1;
+      showTarget();
+      renderRound();
+    };
+
+    function addPin(p, win, showScore) {
+      var m = L.marker([p.lat, p.lng], { icon: playerIcon(win), keyboard: false });
+      m.bindTooltip(esc(p.name) + '<span class="km">' + esc(km(p.distance)) + (showScore ? ' · +' + esc(p.score) : '') + '</span>',
+        { permanent: true, direction: 'top', offset: [0, -12], className: 'tag' + (win ? ' win' : '') });
+      pinsLayer.addLayer(m);
+    }
+
+    function drawRevealedPins() {
+      pinsLayer.clearLayers();
+      for (var i = 0; i <= reveal.idx; i++) addPin(reveal.list[i], false, false);
+    }
+
+    function showTarget(resuming) {
+      reveal.targetShown = true;
+      renderHeader();
+      if (!resuming) syncShow({ phase: 'target', list: tvList(), idx: reveal.list.length - 1 });
+      pinsLayer.clearLayers();
+      var t = gameData.target, bounds = [[t.lat, t.lng]], list = reveal.list;
+      list.forEach(function (p) {
+        pinsLayer.addLayer(L.polyline([[p.lat, p.lng], [t.lat, t.lng]], { color: '#F5A524', weight: 2, opacity: 0.7, dashArray: '6 8', interactive: false }));
+      });
+      list.forEach(function (p, i) { addPin(p, i === list.length - 1, true); bounds.push([p.lat, p.lng]); });
+      var tm = L.marker([t.lat, t.lng], { icon: targetIcon, keyboard: false, zIndexOffset: 1000 });
+      tm.bindTooltip(esc(t.name), { permanent: true, direction: 'bottom', offset: [0, 18], className: 'tag-target' });
+      pinsLayer.addLayer(tm);
+      flyToBounds(bounds);
+      var w = list[list.length - 1];
+      var tied = list.filter(function (p) { return Math.round(p.distance) === Math.round(w.distance); });
+      var title = tied.length > 1 ? tied.map(function (p) { return p.name; }).join(' and ') + ' tie!' : w.name + ' wins the round';
+      banner(title, km(w.distance) + ' from ' + t.name + ', +' + w.score + ' pts');
+    }
+
+    function resetReveal() {
+      reveal = { list: null, idx: -1, targetShown: false };
+      cdEnd = null;
+      pinsLayer.clearLayers();
+      hideBanner();
+    }
+
+    function archiveAndNext() {
+      showModal('Save scores?', 'Adds this round to the leaderboard and clears the pins so players can go again.', { confirm: true, okText: 'Save and continue' }, function () {
+        $('primaryBtn').disabled = true;
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (res && res.success) {
+              resetReveal();
+              flyTo([20, 0], 2);
+              gameData.responses = [];
+              loadData(); loadLeaderboard();
+              google.script.run.withSuccessHandler(function (p) {
+                plan = p || { rounds: [] };
+                renderPlan(); renderRound();
+                if (canStartPlanned()) { toast('Scores saved. Tap Start round when you’re ready.'); switchTab('round'); }
+                else if (planFinished()) { toast('That was the last planned round.'); switchTab('round'); }
+                else { toast('Scores saved. Pick the next place.'); switchTab('target'); }
+              }).getGamePlan();
+            } else {
+              renderRound();
+              toast(res && res.message ? res.message : 'No pins to save');
+            }
+          })
+          .withFailureHandler(function (err) { renderRound(); toast('Couldn’t save scores: ' + err.message); })
+          .archiveRound();
+      });
+    }
+
+    function confirmClearRound() {
+      showModal('Clear this round’s pins?', 'Removes every pin for the current round without saving scores.', { confirm: true, okText: 'Clear pins', danger: true }, function () {
+        google.script.run
+          .withSuccessHandler(function () { resetReveal(); loadData(); toast('Pins cleared'); })
+          .withFailureHandler(function (err) { toast('Couldn’t clear pins: ' + err.message); })
+          .resetGame();
+      });
+    }
+
+    function confirmResetBoard() {
+      showModal('Reset the leaderboard?', 'Permanently deletes every saved score and starts again from round 1.', { confirm: true, okText: 'Reset leaderboard', danger: true }, function () {
+        google.script.run
+          .withSuccessHandler(function () { loadLeaderboard(); loadData(); toast('Leaderboard reset'); })
+          .withFailureHandler(function (err) { toast('Couldn’t reset: ' + err.message); })
+          .clearLeaderboard();
+      });
+    }
+    $('resetBoardBtn').onclick = confirmResetBoard;
+
+    function appUrl(page) { return new URL(page || './', location.href).href.split('#')[0]; }
+    function copyPlayerLink() {
+      if (window.HOG_STANDALONE) { showModal('Invite players', 'Send this link to players, or show it on screen. They can add it to their home screen as an app.', { input: appUrl('./'), okText: 'Done' }); return; }
+      google.script.run
+        .withSuccessHandler(function (url) { showModal('Invite players', 'Send this link to players, or show it on screen.', { input: url, okText: 'Done' }); })
+        .withFailureHandler(function (err) { toast('Couldn’t get the link: ' + err.message); })
+        .getPublicPlayerUrl();
+    }
+
+    // ---------- Scores ----------
+    function loadLeaderboard() {
+      google.script.run
+        .withSuccessHandler(function (board) {
+          var html = '';
+          if (!board || !board.length) {
+            html = '<div class="empty">No saved scores yet. Save a round to start the leaderboard.</div>';
+            $('scoresSub').textContent = '';
+          } else {
+            board.forEach(function (e, i) {
+              html += '<div class="row' + (i === 0 ? ' win' : '') + '"><span class="pos">' + (i + 1) + '</span><span class="nm">' + esc(e.name) + '</span><span class="km">' + esc(km(e.totalKm || 0)) + '</span><span class="pts">' + esc(e.totalScore) + '</span></div>';
+            });
+            $('scoresSub').textContent = board.length + (board.length === 1 ? ' player' : ' players');
+          }
+          $('scoreRows').innerHTML = html;
+        })
+        .withFailureHandler(function (err) { $('scoreRows').innerHTML = '<div class="empty">Couldn’t load scores.</div>'; console.error(err); })
+        .getLeaderboardData();
+      if ($('view-scores') && !$('view-scores').hidden) loadHall();
+    }
+
+    // ---------- Photo rounds ----------
+    function drivePhotoUrl(id) { return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w800'; }
+    // Reads the GPS location saved in a JPEG photo (EXIF), if there is one.
+    function exifGps(buf) {
+      try {
+        var v = new DataView(buf);
+        if (v.getUint16(0) !== 0xFFD8) return null;
+        var off = 2;
+        while (off < v.byteLength - 10) {
+          var marker = v.getUint16(off), size = v.getUint16(off + 2);
+          if (marker === 0xFFE1 && v.getUint32(off + 4) === 0x45786966) return tiffGps(v, off + 10);
+          if ((marker & 0xFF00) !== 0xFF00) break;
+          off += 2 + size;
+        }
+      } catch (e) {}
+      return null;
+    }
+    function tiffGps(v, t) {
+      var le = v.getUint16(t) === 0x4949;
+      function u16(o) { return v.getUint16(o, le); }
+      function u32(o) { return v.getUint32(o, le); }
+      var ifd = t + u32(t + 4), n = u16(ifd), gps = 0;
+      for (var i = 0; i < n; i++) { var e = ifd + 2 + i * 12; if (u16(e) === 0x8825) gps = u32(e + 8); }
+      if (!gps) return null;
+      var g = t + gps, gn = u16(g), tags = {};
+      for (var j = 0; j < gn; j++) {
+        var e2 = g + 2 + j * 12, tag = u16(e2), type = u16(e2 + 2), cnt = u32(e2 + 4), val = e2 + 8;
+        if (type === 2) tags[tag] = String.fromCharCode(v.getUint8(cnt > 4 ? t + u32(val) : val));
+        else if (type === 5) { var p = t + u32(val), arr = []; for (var k = 0; k < cnt; k++) arr.push(u32(p + k * 8) / (u32(p + k * 8 + 4) || 1)); tags[tag] = arr; }
+      }
+      if (!tags[2] || !tags[4] || tags[2].length < 3 || tags[4].length < 3) return null;
+      var lat = tags[2][0] + tags[2][1] / 60 + tags[2][2] / 3600, lng = tags[4][0] + tags[4][1] / 60 + tags[4][2] / 3600;
+      if (tags[1] === 'S') lat = -lat;
+      if (tags[3] === 'W') lng = -lng;
+      if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) return null;
+      return { lat: +lat.toFixed(4), lng: +lng.toFixed(4) };
+    }
+    // ---------- Photo flow: location from the photo's details, or a clear map prompt ----------
+    function readPhotoGps(file) {
+      var viaParser = function () {
+        return new Promise(function (resolve) {
+          var r = new FileReader();
+          r.onload = function () { resolve(exifGps(r.result)); };
+          r.onerror = function () { resolve(null); };
+          r.readAsArrayBuffer(file);
+        });
+      };
+      if (window.exifr && exifr.gps) {
+        return exifr.gps(file).then(function (g) {
+          if (g && isFinite(g.latitude) && isFinite(g.longitude) && !(g.latitude === 0 && g.longitude === 0)) return { lat: +g.latitude.toFixed(4), lng: +g.longitude.toFixed(4) };
+          return viaParser();
+        }, viaParser);
+      }
+      return viaParser();
+    }
+    function shrinkPhoto(file) {
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(file), img = new Image();
+        img.onload = function () {
+          var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+          var c = document.createElement('canvas');
+          c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url);
+          resolve(c.toDataURL('image/jpeg', 0.85));
+        };
+        img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('format')); };
+        img.src = url;
+      });
+    }
+
+    var ps = { map: null, marker: null, id: null, preview: null, uploading: false, nameAuto: true, onUse: null, token: 0 };
+    function psReady() {
+      var ok = !!ps.id && !!ps.marker && !!$('psName').value.trim();
+      $('psUse').disabled = !ok;
+      $('psUse').textContent = !ps.marker ? 'Choose the spot first' : (!ps.id ? 'Waiting for upload…' : 'Use this photo');
+    }
+    function psSetSpot(lat, lng, opts) {
+      opts = opts || {};
+      var ll = L.latLng(lat, lng).wrap();
+      lat = +ll.lat.toFixed(4); lng = +ll.lng.toFixed(4);
+      if (!ps.marker) {
+        ps.marker = L.marker([lat, lng], { draggable: true, icon: previewIcon }).addTo(ps.map);
+        ps.marker.on('dragend', function () { var p = ps.marker.getLatLng().wrap(); psSetSpot(p.lat, p.lng, { keepView: true, lookup: true }); });
+      } else ps.marker.setLatLng([lat, lng]);
+      ps.lat = lat; ps.lng = lng;
+      $('psMap').classList.remove('need');
+      if (!opts.keepView) ps.map.setView([lat, lng], Math.max(ps.map.getZoom(), opts.zoom || 5));
+      if (opts.lookup !== false && (ps.nameAuto || !$('psName').value.trim())) {
+        var tok = ++ps.token;
+        $('psName').placeholder = 'Looking up the place…';
+        reverseName(lat, lng, function (nm) { if (tok !== ps.token) return; if (ps.nameAuto || !$('psName').value.trim()) { $('psName').value = nm; ps.nameAuto = true; } $('psName').placeholder = ''; psReady(); });
+      }
+      psReady();
+    }
+    function psUpload(dataUrl) {
+      ps.uploading = true; ps.id = null;
+      $('psUpload').className = ''; $('psUpload').textContent = 'Uploading photo…';
+      google.script.run
+        .withSuccessHandler(function (res) {
+          ps.uploading = false; ps.id = res.id;
+          if (res.shared === false) { $('psUpload').className = 'err'; $('psUpload').textContent = 'Uploaded, but Google Drive wouldn’t share it publicly, so players may not see it.'; }
+          else { $('psUpload').className = 'ok'; $('psUpload').textContent = 'Photo uploaded'; }
+          psReady();
+        })
+        .withFailureHandler(function (err) {
+          ps.uploading = false;
+          $('psUpload').className = 'err'; $('psUpload').textContent = 'Upload failed: ' + err.message + ' ';
+          var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Try again'; b.onclick = function () { psUpload(dataUrl); };
+          $('psUpload').appendChild(b);
+          psReady();
+        })
+        .savePhoto(dataUrl.split(',')[1], 'image/jpeg');
+    }
+    // file: the chosen photo. start: {name, lat, lng} already set for this round (optional). onUse({id, preview, lat, lng, name})
+    function openPhotoSheet(file, start, onUse) {
+      if (file.type && !/^image\//.test(file.type)) { toast('Choose a photo file'); return; }
+      shrinkPhoto(file).then(function (dataUrl) {
+        ps.onUse = onUse; ps.id = null; ps.preview = dataUrl; ps.nameAuto = true; ps.token++;
+        if (ps.marker && ps.map) { ps.map.removeLayer(ps.marker); }
+        ps.marker = null;
+        $('psThumb').src = dataUrl;
+        $('psName').value = ''; $('psSearch').value = '';
+        $('psStatus').className = ''; $('psStatus').textContent = 'Reading the photo’s details…';
+        $('photoSheet').hidden = false;
+        if (!ps.map) {
+          ps.map = L.map('psMap', { worldCopyJump: true, minZoom: 1, zoomControl: true, attributionControl: false }).setView([20, 0], 1);
+          L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=' + CARTO_KEY, { maxZoom: 18, subdomains: 'abcd' }).addTo(ps.map);
+          L.control.attribution({ prefix: false }).addAttribution('&copy; OpenStreetMap &copy; CARTO').addTo(ps.map);
+          ps.map.on('click', function (e) { psSetSpot(e.latlng.lat, e.latlng.lng, { keepView: true }); });
+        }
+        setTimeout(function () { ps.map.invalidateSize(); }, 60);
+        ps.map.setView([20, 0], 1);
+        psReady();
+        psUpload(dataUrl);
+        readPhotoGps(file).then(function (gps) {
+          if (gps) {
+            $('psStatus').className = 'found';
+            $('psStatus').textContent = 'Location found in the photo’s details. Check the pin and drag it if it’s not quite right.';
+            psSetSpot(gps.lat, gps.lng, { zoom: 6 });
+          } else {
+            $('psStatus').className = 'ask';
+            $('psStatus').textContent = 'This photo has no location saved. Tap the map where it was taken, or search for the place.';
+            $('psMap').classList.add('need');
+            if (start && isFinite(start.lat) && isFinite(start.lng) && start.lat !== null && start.lng !== null && start.name) {
+              ps.nameAuto = false; $('psName').value = start.name;
+              psSetSpot(start.lat, start.lng, { zoom: 5, lookup: false });
+            }
+          }
+        });
+      }, function () {
+        toast('This photo can’t be opened here. On a computer, use a JPEG or PNG (iPhones convert automatically when you pick the photo).');
+      });
+    }
+    function closePhotoSheet() { $('photoSheet').hidden = true; }
+    $('psCancel').onclick = closePhotoSheet;
+    $('psName').addEventListener('input', function () { ps.nameAuto = false; psReady(); });
+    function psFind() {
+      var q = $('psSearch').value.trim(); if (!q) { toast('Type a place to find'); return; }
+      $('psFind').textContent = '…';
+      geocode(q, function (lat, lng) { $('psFind').textContent = 'Find'; ps.nameAuto = true; $('psName').value = ''; psSetSpot(lat, lng, { zoom: 6 }); },
+        function (msg) { $('psFind').textContent = 'Find'; toast(msg); });
+    }
+    $('psFind').onclick = psFind;
+    $('psSearch').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); psFind(); } });
+    $('psUse').onclick = function () {
+      if ($('psUse').disabled) return;
+      var r = { id: ps.id, preview: ps.preview, lat: ps.lat, lng: ps.lng, name: $('psName').value.trim() };
+      closePhotoSheet();
+      if (ps.onUse) ps.onUse(r);
+    };
+
+    var targetPhoto = null; // {id, preview}
+    function setTargetPhoto(p) {
+      targetPhoto = p;
+      $('tPhotoThumb').hidden = !p;
+      $('tPhotoLbl').textContent = p ? 'Change photo' : 'Add a photo';
+      if (p) $('tPhotoImg').src = p.preview || drivePhotoUrl(p.id);
+    }
+    $('tPhotoRemove').onclick = function () { setTargetPhoto(null); };
+    $('tPhotoFile').onchange = function () {
+      var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+      openPhotoSheet(f, { name: $('tName').value.trim(), lat: parseFloat($('tLat').value), lng: parseFloat($('tLng').value) }, function (r) {
+        setTargetPhoto({ id: r.id, preview: r.preview });
+        $('tName').value = r.name; $('tLat').value = r.lat; $('tLng').value = r.lng;
+        toast('Photo round ready: tap Set as target to start it');
+      });
+    };
+
+    // ---------- How-to explainer on the TV ----------
+    function playHowTo() {
+      google.script.run
+        .withSuccessHandler(function () { toast('Playing the how-to on the TV (about 20 seconds)'); })
+        .withFailureHandler(function (err) { toast('Couldn’t start the how-to: ' + err.message); })
+        .setShowState({ explainer: true });
+    }
+
+    // ---------- Hall of fame ----------
+    function nightLabel(key) {
+      var d = new Date(key + 'T12:00:00');
+      return isNaN(d) ? key : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    }
+    function loadHall() {
+      google.script.run
+        .withSuccessHandler(function (h) {
+          var box = $('hallBox');
+          if (!h || !h.nights || !h.nights.length) { box.innerHTML = '<div class="empty">Champions appear here after your first saved round.</div>'; return; }
+          var r = h.records || {}, html = '<div class="hall-rec">';
+          html += '<div><small>Closest ever</small><b>' + esc(r.closest ? r.closest.name : '–') + '</b><span>' + (r.closest ? esc(km(r.closest.km)) : '') + '</span></div>';
+          html += '<div><small>Most round wins</small><b>' + esc(r.mostWins ? r.mostWins.name : '–') + '</b><span>' + (r.mostWins ? esc(r.mostWins.count) + (r.mostWins.count === 1 ? ' win' : ' wins') : '') + '</span></div>';
+          html += '<div><small>Most nights won</small><b>' + esc(r.mostNights ? r.mostNights.name : '–') + '</b><span>' + (r.mostNights ? esc(r.mostNights.count) + (r.mostNights.count === 1 ? ' night' : ' nights') : '') + '</span></div></div>';
+          html += '<div class="rows" style="margin-top:8px">';
+          h.nights.forEach(function (n) {
+            html += '<div class="row"><span class="nm">' + esc(n.champion) + ' <span style="color:var(--muted);font-weight:500">· ' + esc(nightLabel(n.night)) + '</span></span><span class="km">' + esc(n.rounds) + (n.rounds === 1 ? ' round' : ' rounds') + '</span><span class="pts">' + esc(n.points) + '</span></div>';
+          });
+          box.innerHTML = html + '</div>';
+        })
+        .withFailureHandler(function () { $('hallBox').innerHTML = '<div class="empty">Couldn’t load the hall of fame.</div>'; })
+        .getHallOfFame();
+    }
+
+    // ---------- Places lookup helpers (no map flying: the map may be on the projector) ----------
+    function geocode(q, done, fail) {
+      fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.length) done(+parseFloat(d[0].lat).toFixed(4), +parseFloat(d[0].lon).toFixed(4));
+          else fail('Couldn’t find “' + q + '”. Try adding the country.');
+        })
+        .catch(function () { fail('Search isn’t responding. Enter the coordinates instead.'); });
+    }
+    function reverseName(lat, lng, done) {
+      fetch('https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&lat=' + lat + '&lon=' + lng)
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var a = d.address || {};
+          var place = a.city || a.town || a.village || a.county || a.state || d.name;
+          done(place ? (place + (a.country ? ', ' + a.country : '')) : (a.country || ('Spot at ' + lat + ', ' + lng)));
+        })
+        .catch(function () { done('Spot at ' + lat + ', ' + lng); });
+    }
+    function coordsText(lat, lng) { return 'Found: ' + lat + ', ' + lng; }
+
+    // ---------- Target (manual round) ----------
+    function setPreview(lat, lng) {
+      if (previewMarker) previewMarker.setLatLng([lat, lng]);
+      else previewMarker = L.marker([lat, lng], { icon: previewIcon, keyboard: false }).addTo(map);
+    }
+    function clearPreview() { if (previewMarker) { map.removeLayer(previewMarker); previewMarker = null; } }
+
+    var pickingFor = null; // 'target' | 'plan' | null
+    function setPicking(forWhat) {
+      pickingFor = forWhat;
+      picking = !!forWhat;
+      $('pickBtn').classList.toggle('on', forWhat === 'target');
+      $('pickBtn').textContent = forWhat === 'target' ? 'Tap the map to choose' : 'Pick a spot on the map';
+      var ep = $('edPickBtn');
+      if (ep) { ep.classList.toggle('on', forWhat === 'plan'); ep.textContent = forWhat === 'plan' ? 'Tap the map to choose' : 'Pick on the map'; }
+      if (forWhat) {
+        if (!isWide()) setCollapsed(true);
+        toast('Tap the map to choose the place');
+      }
+    }
+    $('pickBtn').onclick = function () { setPicking(pickingFor === 'target' ? null : 'target'); };
+
+    map.on('click', function (e) {
+      if (!picking) return;
+      var ll = e.latlng.wrap(), mode = pickingFor;
+      var lat = +ll.lat.toFixed(4), lng = +ll.lng.toFixed(4);
+      setPreview(lat, lng);
+      setPicking(null);
+      if (mode === 'plan' && editIdx !== null) {
+        switchTab('game');
+        $('edLat').value = lat; $('edLng').value = lng;
+        $('edName').value = ''; $('edName').placeholder = 'Looking up the place…';
+        reverseName(lat, lng, function (nm) { if ($('edName')) { $('edName').value = nm; $('edName').placeholder = 'Place name'; } });
+      } else {
+        switchTab('target');
+        $('tLat').value = lat; $('tLng').value = lng;
+        $('tName').value = ''; $('tName').placeholder = 'Looking up the place…';
+        reverseName(lat, lng, function (nm) { $('tName').value = nm; $('tName').placeholder = 'e.g. Reykjavik, Iceland'; });
+      }
+    });
+
+    function lookupLocation() {
+      var q = $('tName').value.trim();
+      if (!q) { toast('Type a place to find'); return; }
+      $('searchBtn').textContent = '…';
+      geocode(q, function (lat, lng) {
+        $('tLat').value = lat; $('tLng').value = lng;
+        $('searchBtn').textContent = 'Find';
+        toast(coordsText(lat, lng));
+      }, function (msg) { $('searchBtn').textContent = 'Find'; toast(msg); });
+    }
+    $('searchBtn').onclick = lookupLocation;
+    $('tName').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); lookupLocation(); } });
+
+    $('setTargetBtn').onclick = function () {
+      var name = $('tName').value.trim(), lat = parseFloat($('tLat').value), lng = parseFloat($('tLng').value);
+      if (!name || isNaN(lat) || isNaN(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        toast('Add a place name and valid coordinates');
+        return;
+      }
+      var go = function () {
+        $('setTargetBtn').disabled = true;
+        google.script.run
+          .withSuccessHandler(function () {
+            $('setTargetBtn').disabled = false;
+            resetReveal();
+            clearPreview();
+            flyTo([20, 0], 2);
+            toast((targetPhoto ? 'Photo round set: ' : 'Target set: ') + name + '. Players can drop pins.');
+            setTargetPhoto(null);
+            switchTab('round');
+            loadData();
+          })
+          .withFailureHandler(function (err) { $('setTargetBtn').disabled = false; toast('Couldn’t set the target: ' + err.message); })
+          .updateTarget(name, lat, lng, targetPhoto ? targetPhoto.id : '');
+      };
+      if (gameData.responses.length) {
+        showModal('Change the target mid-round?', 'Players have already dropped pins for ' + (gameData.target.name || 'this round') + '. Their pins stay and will be scored against the new place.', { confirm: true, okText: 'Change target' }, go);
+      } else go();
+    };
+
+    // ---------- My places ----------
+    var places = [], editingPlaces = false;
+    function loadPlaces() {
+      google.script.run
+        .withSuccessHandler(function (p) { places = p || []; renderPlaces(); })
+        .withFailureHandler(function (err) { console.error('Places failed:', err); })
+        .getPlaces();
+    }
+    function chipsHtml(removable) {
+      if (!places.length) return '<span class="hint">No saved places yet.</span>';
+      return places.map(function (p, i) {
+        return '<button type="button" class="chip' + (removable ? ' removable' : '') + '" data-i="' + i + '"' + (removable ? ' aria-label="Remove ' + esc(p.name) + '"' : '') + '>' + esc(p.name) + '</button>';
+      }).join('');
+    }
+    function renderPlaces() {
+      $('presets').innerHTML = chipsHtml(editingPlaces);
+      $('editPlacesBtn').textContent = editingPlaces ? 'Done' : 'Edit';
+      if ($('edChips')) $('edChips').innerHTML = chipsHtml(false);
+    }
+    $('editPlacesBtn').onclick = function () { editingPlaces = !editingPlaces; renderPlaces(); };
+    $('presets').addEventListener('click', function (e) {
+      var b = e.target.closest('.chip'); if (!b) return;
+      var p = places[+b.getAttribute('data-i')]; if (!p) return;
+      if (editingPlaces) {
+        google.script.run
+          .withSuccessHandler(function (list) { places = list || []; renderPlaces(); toast('Removed ' + p.name); })
+          .withFailureHandler(function (err) { toast('Couldn’t remove: ' + err.message); })
+          .removePlace(p.name);
+        return;
+      }
+      $('tName').value = p.name; $('tLat').value = p.lat; $('tLng').value = p.lng;
+    });
+    $('savePlaceBtn').onclick = function () {
+      var name = $('tName').value.trim(), lat = parseFloat($('tLat').value), lng = parseFloat($('tLng').value);
+      if (!name || isNaN(lat) || isNaN(lng)) { toast('Add a place name and coordinates first'); return; }
+      google.script.run
+        .withSuccessHandler(function (list) { places = list || []; renderPlaces(); toast('Saved to My places'); })
+        .withFailureHandler(function (err) { toast('Couldn’t save: ' + err.message); })
+        .addPlace(name, lat, lng);
+    };
+
+    // ---------- Game plan ----------
+    var plan = { rounds: [] }, planCount = 5, masked = true, editIdx = null;
+    function liveIdx() { for (var i = 0; i < plan.rounds.length; i++) if (plan.rounds[i].status === 'live') return i; return -1; }
+    function nextIdx() { for (var i = 0; i < plan.rounds.length; i++) if (plan.rounds[i].status === 'pending') return i; return -1; }
+    function roundReady(r) { return r && r.name && r.lat !== null && r.lng !== null; }
+    function canStartPlanned() {
+      return plan.rounds.length > 0 && liveIdx() === -1 && nextIdx() !== -1 && !reveal.list && gameData.responses.length === 0;
+    }
+    function planFinished() {
+      return plan.rounds.length > 0 && liveIdx() === -1 && nextIdx() === -1 && !reveal.list && gameData.responses.length === 0 &&
+        plan.rounds.some(function (r) { return r.status === 'played'; });
+    }
+
+    function loadPlan() {
+      google.script.run
+        .withSuccessHandler(function (p) { plan = p || { rounds: [] }; renderPlan(); renderRound(); })
+        .withFailureHandler(function (err) { console.error('Plan failed:', err); })
+        .getGamePlan();
+    }
+    function savePlan(msg) {
+      google.script.run
+        .withSuccessHandler(function (p) { plan = p || { rounds: [] }; renderPlan(); renderRound(); if (msg) toast(msg); })
+        .withFailureHandler(function (err) { toast('Couldn’t save the plan: ' + err.message); loadPlan(); })
+        .saveGamePlan(plan.rounds);
+    }
+
+    var ICON_UP = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+    var ICON_DOWN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+    var ICON_EDIT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>';
+    var ICON_PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>';
+    var ICON_REDO = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg>';
+
+    function renderPlan() {
+      var has = plan.rounds.length > 0;
+      $('planEmpty').hidden = has;
+      $('planBody').hidden = !has;
+      $('rcOut').textContent = planCount;
+      if (!has) { $('editorSlot').innerHTML = ''; return; }
+      var played = plan.rounds.filter(function (r) { return r.status === 'played'; }).length;
+      $('planTitle').textContent = plan.rounds.length + ' rounds' + (played ? ', ' + played + ' played' : '');
+      $('maskBtn').textContent = masked ? 'Show places' : 'Hide places';
+      $('maskBtn').setAttribute('aria-pressed', String(!masked));
+      $('planHint').textContent = masked ? 'Upcoming places are hidden so the projector can’t spoil them.' : 'Places are visible. Hide them before the projector is on.';
+      var nx = nextIdx(), html = '';
+      plan.rounds.forEach(function (r, i) {
+        var st = r.status, label = '', cls = '';
+        if (st === 'live') { label = 'Live now'; cls = 'live'; }
+        else if (st === 'played') label = 'Played';
+        else if (st === 'skipped') label = 'Skipped';
+        else if (i === nx) { label = 'Up next'; cls = 'next'; }
+        var nameHtml;
+        if (!roundReady(r)) nameHtml = '<b class="missing">Needs a place</b>';
+        else if (masked && st === 'pending') nameHtml = '<b class="masked">Hidden place</b>';
+        else nameHtml = '<b>' + esc(r.name) + '</b>';
+        if (r.photoId) nameHtml = nameHtml.replace('</b>', '<span class="ph">Photo</span></b>');
+        var btns = '';
+        if (st === 'pending') {
+          btns += '<button type="button" class="mini" data-act="up" data-i="' + i + '" aria-label="Move round ' + (i + 1) + ' up"' + (i === 0 ? ' disabled' : '') + '>' + ICON_UP + '</button>';
+          btns += '<button type="button" class="mini" data-act="down" data-i="' + i + '" aria-label="Move round ' + (i + 1) + ' down"' + (i === plan.rounds.length - 1 ? ' disabled' : '') + '>' + ICON_DOWN + '</button>';
+          btns += '<button type="button" class="mini" data-act="edit" data-i="' + i + '" aria-label="Edit round ' + (i + 1) + '">' + ICON_EDIT + '</button>';
+          btns += '<button type="button" class="mini" data-act="start" data-i="' + i + '" aria-label="Start round ' + (i + 1) + ' now"' + (roundReady(r) ? '' : ' disabled') + '>' + ICON_PLAY + '</button>';
+        } else if (st === 'played' || st === 'skipped') {
+          btns += '<button type="button" class="mini" data-act="replay" data-i="' + i + '" aria-label="Put round ' + (i + 1) + ' back in the queue">' + ICON_REDO + '</button>';
+        }
+        html += '<div class="prow' + (st === 'played' || st === 'skipped' ? ' done' : '') + '"><span class="rn">' + (i + 1) + '</span><span class="pn">' + nameHtml +
+          (label ? '<span class="st ' + cls + '">' + label + '</span>' : '') + '</span>' + btns + '</div>';
+      });
+      $('planRows').innerHTML = html;
+      renderEditor();
+    }
+
+    function renderEditor() {
+      var slot = $('editorSlot');
+      if (editIdx === null || !plan.rounds[editIdx]) { slot.innerHTML = ''; return; }
+      var r = plan.rounds[editIdx];
+      slot.innerHTML =
+        '<div class="editor">' +
+          '<h4>Round ' + (editIdx + 1) + '</h4>' +
+          '<div class="inline"><input class="input" type="text" id="edName" placeholder="Place name" autocomplete="off" enterkeyhint="search" aria-label="Place name"><button type="button" class="btn-secondary" id="edFind">Find</button></div>' +
+          '<div class="found" id="edFound" aria-live="polite"></div>' +
+          '<div class="chips" id="edChips"></div>' +
+          '<button type="button" class="btn-secondary" id="edPickBtn">Pick on the map</button>' +
+          '<div class="photo-pick"><label class="btn-secondary" for="edPhotoFile"><span id="edPhotoLbl">Add a photo</span></label><input type="file" id="edPhotoFile" accept="image/*">' +
+          '<div class="photo-thumb" id="edPhotoThumb" hidden><img id="edPhotoImg" alt="Photo for this round"><button type="button" id="edPhotoRemove" aria-label="Remove photo">×</button></div></div>' +
+          '<div class="inline"><input class="input" type="number" step="any" id="edLat" placeholder="Latitude" aria-label="Latitude" inputmode="decimal"><input class="input" type="number" step="any" id="edLng" placeholder="Longitude" aria-label="Longitude" inputmode="decimal"></div>' +
+          '<div class="inline"><button type="button" class="btn-secondary" id="edCancel" style="flex:1">Cancel</button><button type="button" class="btn-primary" id="edSave" style="flex:2;height:48px">Save round</button></div>' +
+        '</div>';
+      $('edName').value = r.name || '';
+      $('edLat').value = r.lat === null ? '' : r.lat;
+      $('edLng').value = r.lng === null ? '' : r.lng;
+      $('edChips').innerHTML = chipsHtml(false);
+      var find = function () {
+        var q = $('edName').value.trim(); if (!q) { toast('Type a place to find'); return; }
+        $('edFind').textContent = '…';
+        geocode(q, function (lat, lng) { $('edLat').value = lat; $('edLng').value = lng; $('edFind').textContent = 'Find'; $('edFound').textContent = coordsText(lat, lng); },
+          function (msg) { $('edFind').textContent = 'Find'; $('edFound').textContent = ''; toast(msg); });
+      };
+      $('edFind').onclick = find;
+      $('edName').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); find(); } };
+      $('edChips').onclick = function (e) {
+        var b = e.target.closest('.chip'); if (!b) return;
+        var p = places[+b.getAttribute('data-i')]; if (!p) return;
+        $('edName').value = p.name; $('edLat').value = p.lat; $('edLng').value = p.lng; $('edFound').textContent = '';
+      };
+      $('edPickBtn').onclick = function () { setPicking(pickingFor === 'plan' ? null : 'plan'); };
+      var edPhoto = r.photoId || '';
+      function showEdPhoto(src) {
+        $('edPhotoThumb').hidden = !edPhoto;
+        $('edPhotoLbl').textContent = edPhoto ? 'Change photo' : 'Add a photo';
+        if (edPhoto) $('edPhotoImg').src = src || drivePhotoUrl(edPhoto);
+      }
+      showEdPhoto();
+      $('edPhotoRemove').onclick = function () { edPhoto = ''; showEdPhoto(); };
+      $('edPhotoFile').onchange = function () {
+        var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+        openPhotoSheet(f, { name: $('edName').value.trim(), lat: parseFloat($('edLat').value), lng: parseFloat($('edLng').value) }, function (res) {
+          if (!$('edName')) return;
+          edPhoto = res.id; showEdPhoto(res.preview);
+          $('edName').value = res.name; $('edLat').value = res.lat; $('edLng').value = res.lng;
+          $('edFound').textContent = 'Photo and spot set. Tap Save round.';
+        });
+      };
+      $('edCancel').onclick = function () { editIdx = null; setPicking(null); clearPreview(); renderEditor(); };
+      $('edSave').onclick = function () {
+        var name = $('edName').value.trim(), lat = parseFloat($('edLat').value), lng = parseFloat($('edLng').value);
+        if (!name || isNaN(lat) || isNaN(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) { toast('Add a place name and valid coordinates'); return; }
+        plan.rounds[editIdx] = { name: name, lat: lat, lng: lng, status: plan.rounds[editIdx].status, photoId: edPhoto };
+        editIdx = null; setPicking(null); clearPreview();
+        savePlan('Round saved');
+      };
+    }
+
+    function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+    function fillEmpty() {
+      var used = {};
+      plan.rounds.forEach(function (r) { if (r.name) used[r.name.toLowerCase()] = true; });
+      var pool = shuffle(places.filter(function (p) { return !used[p.name.toLowerCase()]; }));
+      var empty = 0;
+      plan.rounds.forEach(function (r) {
+        if (r.status === 'pending' && !roundReady(r)) {
+          var p = pool.shift();
+          if (p) { r.name = p.name; r.lat = p.lat; r.lng = p.lng; } else empty++;
+        }
+      });
+      return empty;
+    }
+    function blankRound() { return { name: '', lat: null, lng: null, status: 'pending' }; }
+
+    $('rcMinus').onclick = function () { planCount = Math.max(1, planCount - 1); $('rcOut').textContent = planCount; };
+    $('rcPlus').onclick = function () { planCount = Math.min(30, planCount + 1); $('rcOut').textContent = planCount; };
+    $('createBlankBtn').onclick = function () {
+      plan.rounds = []; for (var i = 0; i < planCount; i++) plan.rounds.push(blankRound());
+      masked = false; editIdx = 0;
+      savePlan('Plan created. Set a place for each round.');
+    };
+    $('createShuffleBtn').onclick = function () {
+      plan.rounds = []; for (var i = 0; i < planCount; i++) plan.rounds.push(blankRound());
+      var left = fillEmpty();
+      masked = true; editIdx = null;
+      savePlan(left ? 'Plan created. ' + left + ' rounds still need a place (save more to My places).' : 'Plan created with ' + planCount + ' hidden places.');
+    };
+    $('shuffleBtn').onclick = function () {
+      var left = fillEmpty();
+      savePlan(left ? left + ' rounds still need a place' : 'Empty rounds filled');
+    };
+    $('addRoundBtn').onclick = function () {
+      plan.rounds.push(blankRound()); editIdx = plan.rounds.length - 1; savePlan();
+    };
+    $('maskBtn').onclick = function () { masked = !masked; renderPlan(); };
+    $('clearPlanBtn').onclick = function () {
+      showModal('Delete this plan?', 'Removes every planned round. Scores and My places are kept.', { confirm: true, okText: 'Delete plan', danger: true }, function () {
+        plan.rounds = []; editIdx = null; savePlan('Plan deleted');
+      });
+    };
+
+    $('planRows').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b || b.disabled) return;
+      var i = +b.getAttribute('data-i'), act = b.getAttribute('data-act'), rs = plan.rounds;
+      if (act === 'up' && i > 0 && rs[i - 1].status === 'pending') { var t = rs[i - 1]; rs[i - 1] = rs[i]; rs[i] = t; savePlan(); }
+      else if (act === 'up' && i > 0) toast('Only rounds still to play can move');
+      else if (act === 'down' && i < rs.length - 1 && rs[i + 1].status === 'pending') { var u = rs[i + 1]; rs[i + 1] = rs[i]; rs[i] = u; savePlan(); }
+      else if (act === 'down') toast('Only rounds still to play can move');
+      else if (act === 'edit') { editIdx = i; renderEditor(); setTimeout(function () { var ed = $('edName'); if (ed) ed.scrollIntoView({ block: 'nearest' }); }, 50); }
+      else if (act === 'replay') { rs[i].status = 'pending'; savePlan('Round ' + (i + 1) + ' is back in the queue'); }
+      else if (act === 'start') startPlanned(i, true);
+    });
+
+    function startPlanned(i, askIfBusy) {
+      var busy = reveal.list || gameData.responses.length > 0 || liveIdx() !== -1;
+      var go = function () {
+        $('primaryBtn').disabled = true;
+        google.script.run
+          .withSuccessHandler(function (p) {
+            plan = p || plan;
+            resetReveal(); clearPreview();
+            map.setView([20, 0], 2);
+            renderPlan();
+            switchTab('round');
+            toast('Round started. Phones now show the place.');
+            loadData();
+          })
+          .withFailureHandler(function (err) { renderRound(); toast('Couldn’t start the round: ' + err.message); })
+          .startPlannedRound(i);
+      };
+      if (askIfBusy && busy) {
+        showModal('Start round ' + (i + 1) + ' now?', 'The current round ends without saving scores, and its pins are cleared.', { confirm: true, okText: 'Start now', danger: true }, go);
+      } else go();
+    }
+
+    // ---------- Final results ----------
+    function showFinale(resuming) {
+      if (!resuming) syncShow({ phase: 'final' });
+      google.script.run
+        .withSuccessHandler(function (board) {
+          board = board || [];
+          var order = [1, 0, 2], pod = '';
+          order.forEach(function (k) {
+            var e = board[k]; if (!e) return;
+            pod += '<div class="step p' + (k + 1) + '"><div class="who">' + esc(e.name) + '</div><div class="meta">' + esc(e.totalScore) + ' pts, ' + esc(km(e.totalKm || 0)) + '</div><div class="block">' + (k + 1) + '</div></div>';
+          });
+          $('podium').innerHTML = pod || '<div class="empty">No scores yet.</div>';
+          var rest = '';
+          board.slice(3).forEach(function (e, i) {
+            rest += '<div class="row"><span class="pos">' + (i + 4) + '</span><span class="nm">' + esc(e.name) + '</span><span class="km">' + esc(km(e.totalKm || 0)) + '</span><span class="pts">' + esc(e.totalScore) + '</span></div>';
+          });
+          $('finaleRest').innerHTML = rest;
+          hideBanner();
+          $('finale').hidden = false;
+          $('finaleClose').focus();
+        })
+        .withFailureHandler(function (err) { toast('Couldn’t load results: ' + err.message); })
+        .getLeaderboardData();
+    }
+    function hideFinale() { $('finale').hidden = true; }
+    $('finaleBtn').onclick = showFinale;
+    $('finaleClose').onclick = hideFinale;
+
+    // ---------- Start ----------
+    loadData();
+    loadLeaderboard();
+    loadPlaces();
+    loadPlan();
+    try { var lastTab = sessionStorage.getItem('hog_host_tab'); if (lastTab && lastTab !== 'round' && $('tab-' + lastTab)) switchTab(lastTab); } catch (e) {}
+    setInterval(loadData, 4000);
+  </script>
+</body>
+</html>

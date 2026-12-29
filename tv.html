@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>House of Games - TV</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Map TV">
+  <meta name="theme-color" content="#0B0E13">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-32.png">
+  <!-- Standalone app: config.js holds the Apps Script address; api.js does nothing inside Apps Script -->
+  <script src="config.js"></script>
+  <script src="api.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #0B0E13;
+      --glass: rgba(22, 26, 33, 0.82);
+      --line: rgba(255, 255, 255, 0.1);
+      --text: #F4F5F7;
+      --muted: #9BA3AF;
+      --accent: #F5A524;
+      --player: #38BDF8;
+      --good: #4ADE80;
+      --danger: #F87171;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, system-ui, sans-serif;
+      --u: min(1vw, 1.78vh); /* 1% of a 16:9 screen's width */
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; cursor: default; }
+    [hidden] { display: none !important; }
+    .glass { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); border: 1px solid var(--line); }
+
+    #map { position: fixed; inset: 0; z-index: 1; background: var(--bg); }
+    .leaflet-container { background: var(--bg); font-family: var(--font); }
+    .leaflet-control-attribution { background: rgba(11,14,19,0.6) !important; color: #6B7280 !important; font-size: 11px; }
+    .leaflet-control-attribution a { color: var(--muted) !important; }
+    #dim { position: fixed; inset: 0; z-index: 2; background: rgba(5,7,10,0.6); opacity: 0; transition: opacity .5s ease; pointer-events: none; }
+    #dim.on { opacity: 1; }
+
+    /* Markers */
+    .pdot { width: calc(var(--u) * 1.4); height: calc(var(--u) * 1.4); min-width: 16px; min-height: 16px; border-radius: 50%; background: var(--player); border: 3px solid var(--bg); box-shadow: 0 2px 10px rgba(0,0,0,0.6); animation: pop .45s cubic-bezier(.2,1.5,.4,1); }
+    .pdot.win { background: var(--accent); }
+    .tgt { width: 56px; height: 56px; border-radius: 50%; background: rgba(245,165,36,0.18); border: 3px solid var(--accent); display: flex; align-items: center; justify-content: center; animation: pop .6s cubic-bezier(.2,1.5,.4,1); }
+    .tgt span { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+    @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+    .leaflet-tooltip.tag { background: rgba(22,26,33,0.92); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; font-size: clamp(14px, calc(var(--u) * 1.15), 26px); font-weight: 800; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+    .leaflet-tooltip.tag .km { color: var(--muted); font-weight: 600; margin-left: 6px; }
+    .leaflet-tooltip.tag.win { border-color: var(--accent); }
+    .leaflet-tooltip.tag.win .km { color: var(--accent); }
+    .leaflet-tooltip.tag-target { background: var(--accent); color: #111; border: none; border-radius: 14px; padding: 8px 16px; font-size: clamp(16px, calc(var(--u) * 1.4), 32px); font-weight: 800; }
+    .leaflet-tooltip.tag::before, .leaflet-tooltip.tag-target::before { display: none; }
+
+    /* Title */
+    #title { position: fixed; z-index: 10; top: calc(var(--u) * 2); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: calc(var(--u) * 1.2); padding: calc(var(--u) * 0.9) calc(var(--u) * 2.2); border-radius: 999px; white-space: nowrap; max-width: 90vw; }
+    #roundLbl { font-size: calc(var(--u) * 1.4); font-weight: 700; color: var(--muted); }
+    #targetLbl { font-size: calc(var(--u) * 2.4); font-weight: 800; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Join card */
+    #join { position: fixed; z-index: 10; right: calc(var(--u) * 2); top: 50%; transform: translateY(-50%); width: calc(var(--u) * 22); border-radius: calc(var(--u) * 2); padding: calc(var(--u) * 1.8); display: flex; flex-direction: column; gap: calc(var(--u) * 1.2); align-items: center; text-align: center; }
+    #qr { width: 100%; aspect-ratio: 1; background: #fff; border-radius: calc(var(--u) * 1.2); padding: calc(var(--u) * 1); display: flex; align-items: center; justify-content: center; }
+    #qr svg { width: 100%; height: 100%; display: block; }
+    #qr .qr-fallback { color: #111; font-size: 14px; word-break: break-all; }
+    .join-title { font-size: calc(var(--u) * 2); font-weight: 800; }
+    .join-sub { font-size: calc(var(--u) * 1.1); color: var(--muted); line-height: 1.35; }
+    #pinsHead { width: 100%; display: flex; justify-content: space-between; align-items: baseline; font-size: calc(var(--u) * 1.2); font-weight: 700; padding-top: calc(var(--u) * 0.6); border-top: 1px solid var(--line); }
+    #pinsHead span:last-child { color: var(--good); }
+    #chips { width: 100%; display: flex; flex-wrap: wrap; gap: calc(var(--u) * 0.5); justify-content: center; max-height: calc(var(--u) * 14); overflow: hidden; }
+    .chip { display: flex; align-items: center; gap: calc(var(--u) * 0.5); padding: calc(var(--u) * 0.35) calc(var(--u) * 0.8) calc(var(--u) * 0.35) calc(var(--u) * 0.35); border-radius: 999px; background: rgba(255,255,255,0.07); font-size: calc(var(--u) * 1.05); font-weight: 600; animation: chipIn .45s cubic-bezier(.2,1.5,.4,1); }
+    .chip i { font-style: normal; width: calc(var(--u) * 1.9); height: calc(var(--u) * 1.9); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #111; font-weight: 800; font-size: calc(var(--u) * 1); }
+    @keyframes chipIn { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+    /* Countdown */
+    #countdown { position: fixed; z-index: 11; left: 50%; bottom: calc(var(--u) * 3); transform: translateX(-50%); width: calc(var(--u) * 13); height: calc(var(--u) * 13); }
+    #countdown svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    #cdTrack { stroke: rgba(255,255,255,0.12); }
+    #cdRing { stroke: var(--accent); transition: stroke .3s ease; }
+    #countdown.urgent #cdRing { stroke: var(--danger); }
+    #cdNum { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 5); font-weight: 800; font-variant-numeric: tabular-nums; }
+    #countdown.urgent #cdNum { color: var(--danger); animation: pulse 1s ease-in-out infinite; }
+    #countdown .disc { position: absolute; inset: 8%; border-radius: 50%; background: var(--glass); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+    @keyframes pulse { 50% { transform: scale(1.12); } }
+    #timesUp { position: fixed; z-index: 11; left: 50%; bottom: calc(var(--u) * 5); transform: translateX(-50%); padding: calc(var(--u) * 1.2) calc(var(--u) * 3); border-radius: 999px; font-size: calc(var(--u) * 3); font-weight: 800; color: var(--danger); border-color: rgba(248,113,113,0.5); }
+
+    /* Reveal list */
+    #reveal { position: fixed; z-index: 10; left: calc(var(--u) * 2); bottom: calc(var(--u) * 2); width: calc(var(--u) * 26); border-radius: calc(var(--u) * 1.8); padding: calc(var(--u) * 1.4); display: flex; flex-direction: column; gap: calc(var(--u) * 0.5); }
+    #revealHead { display: flex; justify-content: space-between; align-items: baseline; font-size: calc(var(--u) * 1.3); font-weight: 800; margin-bottom: calc(var(--u) * 0.4); }
+    #revealHead small { font-size: calc(var(--u) * 1); color: var(--muted); font-weight: 600; }
+    .row { display: flex; align-items: center; gap: calc(var(--u) * 0.8); padding: calc(var(--u) * 0.55) calc(var(--u) * 0.9); border-radius: calc(var(--u) * 0.8); font-size: calc(var(--u) * 1.25); border: 1px solid transparent; animation: chipIn .4s ease; }
+    .row .pos { width: calc(var(--u) * 2); color: var(--muted); font-weight: 800; }
+    .row .nm { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row .km { color: var(--muted); font-size: 0.85em; white-space: nowrap; }
+    .row .pts { min-width: calc(var(--u) * 3.2); text-align: right; font-weight: 800; }
+    .row.win { background: rgba(245,165,36,0.16); border-color: rgba(245,165,36,0.5); }
+    .row.win .pos, .row.win .pts { color: var(--accent); }
+    .row.hidden-pin { color: #6B7280; }
+
+    /* Winner banner */
+    #banner { position: fixed; z-index: 12; top: calc(var(--u) * 8); left: 50%; transform: translateX(-50%); padding: calc(var(--u) * 1.4) calc(var(--u) * 3.2); border-radius: calc(var(--u) * 2); text-align: center; border-color: rgba(245,165,36,0.55); animation: chipIn .6s cubic-bezier(.2,1.4,.4,1); }
+    #bannerTitle { font-size: calc(var(--u) * 3.4); font-weight: 800; letter-spacing: -0.02em; color: var(--accent); }
+    #bannerSub { font-size: calc(var(--u) * 1.4); color: var(--muted); margin-top: calc(var(--u) * 0.4); }
+
+    /* Scores + final */
+    .center-card { position: fixed; z-index: 12; left: 50%; top: 55%; transform: translate(-50%, -50%); width: min(90vw, calc(var(--u) * 56)); border-radius: calc(var(--u) * 2.2); padding: calc(var(--u) * 2.4); display: flex; flex-direction: column; gap: calc(var(--u) * 0.6); }
+    .center-card h2 { margin: 0 0 calc(var(--u) * 1) 0; font-size: calc(var(--u) * 3); font-weight: 800; letter-spacing: -0.02em; text-align: center; }
+    #final { position: fixed; z-index: 12; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 2.5); }
+    #final h2 { margin: 0; font-size: calc(var(--u) * 5); font-weight: 800; letter-spacing: -0.03em; }
+    .podium { display: flex; align-items: flex-end; gap: calc(var(--u) * 1.5); }
+    .step { width: calc(var(--u) * 18); display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 0.6); animation: rise .8s cubic-bezier(.2,1.2,.4,1) both; }
+    .step.p1 { animation-delay: 1.2s; } .step.p2 { animation-delay: .6s; } .step.p3 { animation-delay: 0s; }
+    @keyframes rise { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+    .step .who { font-size: calc(var(--u) * 2.2); font-weight: 800; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .step .meta { font-size: calc(var(--u) * 1.2); color: var(--muted); }
+    .step .block { width: 100%; border-radius: calc(var(--u) * 1.4) calc(var(--u) * 1.4) 6px 6px; display: flex; justify-content: center; padding-top: calc(var(--u) * 1); font-size: calc(var(--u) * 3.4); font-weight: 800; background: rgba(255,255,255,0.08); border: 1px solid var(--line); }
+    .step.p1 .block { height: calc(var(--u) * 16); background: var(--accent); color: #111; border: none; }
+    .step.p2 .block { height: calc(var(--u) * 11); }
+    .step.p3 .block { height: calc(var(--u) * 8); }
+
+    /* Confetti */
+    #confetti { position: fixed; inset: 0; z-index: 13; pointer-events: none; overflow: hidden; }
+    #confetti i { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 2px; animation: fall linear forwards; }
+    @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+
+    /* Start screen, sound, connection */
+    #start { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; background: rgba(5,7,10,0.85); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); text-align: center; padding: 24px; }
+    #start h1 { margin: 0; font-size: clamp(32px, 5vw, 72px); font-weight: 800; letter-spacing: -0.03em; }
+    #start p { margin: 0; color: var(--muted); font-size: clamp(16px, 1.6vw, 24px); max-width: 640px; line-height: 1.4; }
+    #startBtn { height: 64px; padding: 0 36px; border-radius: 20px; border: none; background: var(--accent); color: #111; font-size: 22px; font-weight: 800; cursor: pointer; }
+    #startBtn:focus-visible, #soundBtn:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+    #soundBtn { position: fixed; z-index: 20; right: 16px; bottom: 16px; width: 48px; height: 48px; border-radius: 24px; color: var(--text); display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.4; transition: opacity .2s; padding: 0; }
+    #soundBtn:hover { opacity: 1; }
+    #soundHint { position: fixed; z-index: 20; right: 76px; bottom: 16px; height: 48px; padding: 0 18px; border-radius: 24px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--text); cursor: pointer; }
+    #offline { position: fixed; z-index: 20; left: 16px; top: 16px; padding: 8px 14px; border-radius: 12px; font-size: 14px; color: var(--danger); }
+
+    /* Photo round */
+    #photo { position: fixed; z-index: 9; left: calc(var(--u) * 3); top: 54%; transform: translateY(-50%); width: min(46vw, calc(var(--u) * 52)); border-radius: calc(var(--u) * 2); padding: calc(var(--u) * 0.8); transition: all .6s cubic-bezier(.2,.9,.3,1); }
+    #photo img { display: block; width: 100%; max-height: 68vh; object-fit: contain; border-radius: calc(var(--u) * 1.4); background: #000; }
+    #photo.small { top: calc(var(--u) * 2); transform: none; left: calc(var(--u) * 2); width: calc(var(--u) * 20); }
+    #photo.small img { max-height: 26vh; }
+    #photoErr { padding: calc(var(--u) * 3); text-align: center; color: var(--muted); font-size: calc(var(--u) * 1.3); }
+
+    /* How-to explainer */
+    #explainer { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 3); background: rgba(5,7,10,0.9); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    #exTitle { font-size: calc(var(--u) * 2); font-weight: 700; color: var(--muted); }
+    #exStage { position: relative; width: min(84vw, calc(var(--u) * 70)); height: calc(var(--u) * 26); }
+    .ex-step { position: absolute; inset: 0; display: flex; align-items: center; gap: calc(var(--u) * 4); opacity: 0; transform: translateX(6%); transition: opacity .5s ease, transform .6s cubic-bezier(.2,.9,.3,1); }
+    .ex-step.on { opacity: 1; transform: none; }
+    .ex-step.off { opacity: 0; transform: translateX(-6%); }
+    .ex-icon { width: calc(var(--u) * 20); height: calc(var(--u) * 20); flex-shrink: 0; border-radius: 50%; background: rgba(245,165,36,0.12); border: 3px solid rgba(245,165,36,0.5); display: flex; align-items: center; justify-content: center; color: var(--accent); }
+    .ex-step.on .ex-icon { animation: exPop 1.8s ease-in-out infinite; }
+    @keyframes exPop { 50% { transform: scale(1.06); } }
+    .ex-icon svg { width: 52%; height: 52%; }
+    .ex-text h3 { margin: 0 0 calc(var(--u) * 1) 0; font-size: calc(var(--u) * 4.4); font-weight: 800; letter-spacing: -0.03em; }
+    .ex-text p { margin: 0; font-size: calc(var(--u) * 2); color: #D1D5DB; line-height: 1.35; max-width: calc(var(--u) * 40); }
+    .ex-num { color: var(--accent); }
+    #exBar { display: flex; gap: calc(var(--u) * 0.6); width: min(60vw, calc(var(--u) * 46)); }
+    #exBar span { flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.15); overflow: hidden; }
+    #exBar span i { display: block; height: 100%; width: 0; background: var(--accent); }
+
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <div id="map" aria-hidden="true"></div>
+  <div id="dim"></div>
+
+  <div id="title" class="glass"><span id="roundLbl">Round 1</span><span id="targetLbl">Loading…</span></div>
+
+  <aside id="join" class="glass" aria-label="How to join">
+    <div class="join-title">Scan to play</div>
+    <div id="qr" aria-label="QR code for the player link"></div>
+    <div class="join-sub">Point your phone’s camera here, enter your name, then drop a pin.</div>
+    <div id="pinsHead"><span>Pins in</span><span id="pinsCount">0</span></div>
+    <div id="chips"></div>
+  </aside>
+
+  <div id="countdown" hidden aria-live="off">
+    <div class="disc"></div>
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <circle id="cdTrack" cx="50" cy="50" r="45" fill="none" stroke-width="6"></circle>
+      <circle id="cdRing" cx="50" cy="50" r="45" fill="none" stroke-width="6" stroke-linecap="round" stroke-dasharray="282.74" stroke-dashoffset="0"></circle>
+    </svg>
+    <div id="cdNum">20</div>
+  </div>
+  <div id="timesUp" class="glass" hidden>Time’s up!</div>
+
+  <figure id="photo" class="glass" hidden style="margin:0"><img id="photoImg" alt="The photo for this round"><div id="photoErr" hidden>The photo couldn’t load. Check it’s shared in Google Drive.</div></figure>
+
+  <section id="explainer" hidden aria-live="polite" aria-label="How to play">
+    <div id="exTitle">How to play</div>
+    <div id="exStage">
+      <div class="ex-step"><div class="ex-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/></svg></div><div class="ex-text"><h3><span class="ex-num">1</span> Scan the code</h3><p>Point your phone’s camera at the code on screen and type your name.</p></div></div>
+      <div class="ex-step"><div class="ex-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg></div><div class="ex-text"><h3><span class="ex-num">2</span> Read the place</h3><p>The place to find appears at the top. In a photo round, you’re shown a photo instead.</p></div></div>
+      <div class="ex-step"><div class="ex-icon"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 22s-7-8-7-13a7 7 0 0 1 14 0c0 5-7 13-7 13z"/><circle cx="12" cy="9" r="2.6" fill="#0B0E13"/></svg></div><div class="ex-text"><h3><span class="ex-num">3</span> Drop your pin</h3><p>Tap the map where you think it is, then lock it in before the countdown ends.</p></div></div>
+      <div class="ex-step"><div class="ex-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/></svg></div><div class="ex-text"><h3><span class="ex-num">4</span> Closest wins</h3><p>Within 500 km scores the full 10 points, then 1 point less for every 300 km further away.</p></div></div>
+    </div>
+    <div id="exBar"><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span></div>
+  </section>
+
+  <aside id="reveal" class="glass" hidden aria-live="polite">
+    <div id="revealHead"><span>The reveal</span><small id="revealSub"></small></div>
+    <div id="revealRows"></div>
+  </aside>
+
+  <div id="banner" class="glass" hidden role="status"><div id="bannerTitle"></div><div id="bannerSub"></div></div>
+
+  <section id="scores" class="center-card glass" hidden aria-live="polite">
+    <h2>Leaderboard</h2>
+    <div id="scoreRows"></div>
+  </section>
+
+  <section id="final" hidden aria-live="polite">
+    <h2>Final results</h2>
+    <div class="podium" id="podium"></div>
+  </section>
+
+  <div id="confetti" aria-hidden="true"></div>
+  <div id="offline" class="glass" hidden>Reconnecting…</div>
+
+  <button type="button" id="soundBtn" class="glass" aria-label="Turn sound off" title="Sound">
+    <svg id="soundIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+  </button>
+
+  <button type="button" id="soundHint" class="glass" hidden>Tap anywhere to turn the sound on</button>
+
+  <div id="start">
+    <h1>House of Games</h1>
+    <p>This is the TV screen. It shows the join code, the countdown, the reveal and the scores. It never shows upcoming places.</p>
+    <button type="button" id="startBtn">Start the show</button>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+  <script>
+    var CARTO_KEY = 'YOUR_API_KEY_HERE'; // same free CARTO key as player.html
+    var reducedMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function $(id) { return document.getElementById(id); }
+    function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function km(d) { return Math.round(d).toLocaleString('en-GB') + ' km'; }
+    var COLORS = ['#F5A524', '#38BDF8', '#4ADE80', '#F472B6', '#A78BFA', '#FB923C', '#2DD4BF', '#FACC15', '#60A5FA', '#F87171'];
+    function colorFor(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return COLORS[h % COLORS.length]; }
+
+    // ---------- Map (no labels while guessing, labels for the reveal) ----------
+    var map = L.map('map', { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, worldCopyJump: true, minZoom: 2, zoomSnap: 0.25 }).setView([20, 10], 2.5);
+    L.control.attribution({ position: 'bottomright', prefix: false }).addTo(map);
+    var tilesPlain = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png?key=' + CARTO_KEY, { maxZoom: 18, subdomains: 'abcd', attribution: '&copy; OpenStreetMap contributors &copy; CARTO' });
+    var tilesLabels = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=' + CARTO_KEY, { maxZoom: 18, subdomains: 'abcd', attribution: '&copy; OpenStreetMap contributors &copy; CARTO' });
+    tilesPlain.addTo(map);
+    var labelsOn = false;
+    function setLabels(on) {
+      if (on === labelsOn) return;
+      labelsOn = on;
+      if (on) { tilesLabels.addTo(map); map.removeLayer(tilesPlain); } else { tilesPlain.addTo(map); map.removeLayer(tilesLabels); }
+    }
+    var layer = L.layerGroup().addTo(map);
+    window.addEventListener('resize', function () { map.invalidateSize(); });
+    function worldView() { if (reducedMotion) map.setView([20, 10], 2.5); else map.flyTo([20, 10], 2.5, { duration: 1.2 }); }
+
+    // ---------- Sound (generated, no files) ----------
+    var audio = null, soundOn = true;
+    function tone(freq, dur, type, vol, when, glideTo) {
+      if (!audio || !soundOn) return;
+      var t = audio.currentTime + (when || 0);
+      var o = audio.createOscillator(), g = audio.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(freq, t);
+      if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol || 0.2, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(audio.destination);
+      o.start(t); o.stop(t + dur + 0.05);
+    }
+    var sfx = {
+      join: function () { tone(660, 0.15, 'sine', 0.12, 0, 990); },
+      tick: function () { tone(1000, 0.06, 'square', 0.06); },
+      urgent: function () { tone(1320, 0.09, 'square', 0.1); },
+      buzzer: function () { tone(180, 0.6, 'sawtooth', 0.18); tone(140, 0.6, 'sawtooth', 0.12); },
+      pin: function () { tone(520, 0.18, 'triangle', 0.18, 0, 780); },
+      fanfare: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, i === 3 ? 0.7 : 0.18, 'triangle', 0.2, i * 0.16); }); },
+      podium: function () { [392, 523, 659, 784, 1047].forEach(function (f, i) { tone(f, 0.3, 'triangle', 0.18, i * 0.3); }); }
+    };
+    $('soundBtn').onclick = function () {
+      soundOn = !soundOn;
+      $('soundBtn').setAttribute('aria-label', soundOn ? 'Turn sound off' : 'Turn sound on');
+      $('soundIcon').innerHTML = soundOn ? '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>' : '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/>';
+    };
+    function wake() {
+      if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+      else if (audio.state === 'suspended') { try { audio.resume(); } catch (e) {} }
+      try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) {}
+      $('soundHint').hidden = true;
+    }
+    $('startBtn').onclick = function () {
+      wake();
+      $('start').hidden = true;
+      try { sessionStorage.setItem('hog_tv_started', '1'); } catch (e) {}
+      sfx.join();
+    };
+    // After a reload the show carries straight on: no start screen, just a small prompt for sound.
+    try {
+      if (sessionStorage.getItem('hog_tv_started') === '1') {
+        $('start').hidden = true;
+        $('soundHint').hidden = false;
+        var once = function () { wake(); document.removeEventListener('pointerdown', once); document.removeEventListener('keydown', once); };
+        document.addEventListener('pointerdown', once);
+        document.addEventListener('keydown', once);
+      }
+    } catch (e) {}
+
+    // ---------- QR ----------
+    function drawQr(url) {
+      var box = $('qr');
+      try {
+        var qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+        box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      } catch (e) {
+        box.innerHTML = '<div class="qr-fallback">' + esc(url) + '</div>';
+      }
+    }
+
+    // ---------- State ----------
+    var st = { loadedAt: Date.now(), roundId: null, phase: null, pinNames: [], revealedCount: 0, targetDrawn: false, boardKey: '', countdownEnd: null, lastSec: null, timesUpShown: false };
+
+    function confetti() {
+      if (reducedMotion) return;
+      var box = $('confetti'), html = '';
+      for (var i = 0; i < 120; i++) {
+        html += '<i style="left:' + (Math.random() * 100) + '%;background:' + COLORS[i % COLORS.length] + ';animation-duration:' + (2.5 + Math.random() * 2.5) + 's;animation-delay:' + (Math.random() * 0.8) + 's"></i>';
+      }
+      box.innerHTML = html;
+      setTimeout(function () { box.innerHTML = ''; }, 6000);
+    }
+
+    function renderChips(names) {
+      var prev = {}; st.pinNames.forEach(function (n) { prev[n] = true; });
+      var added = names.filter(function (n) { return !prev[n]; });
+      $('pinsCount').textContent = names.length;
+      $('chips').innerHTML = names.map(function (n) {
+        return '<span class="chip"' + (prev[n] ? ' style="animation:none"' : '') + '><i style="background:' + colorFor(n) + '">' + esc(n.charAt(0).toUpperCase()) + '</i>' + esc(n) + '</span>';
+      }).join('');
+      if (added.length && st.pinNames.length + added.length > 0 && st.phase === 'guessing') sfx.join();
+      st.pinNames = names.slice();
+    }
+
+    function addPin(p, win, showScore) {
+      var m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<div class="pdot' + (win ? ' win' : '') + '"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), keyboard: false, interactive: false });
+      m.bindTooltip(esc(p.name) + '<span class="km">' + esc(km(p.distance)) + (showScore ? ' · +' + esc(p.score) : '') + '</span>', { permanent: true, direction: 'top', offset: [0, -12], className: 'tag' + (win ? ' win' : '') });
+      layer.addLayer(m);
+    }
+
+    var revealKey = '';
+    function renderRevealList(list, total, targetShown) {
+      var key = JSON.stringify([list.length, total, targetShown]);
+      if (key === revealKey) return;
+      revealKey = key;
+      var html = '';
+      list.forEach(function (p, i) {
+        var win = targetShown && i === total - 1;
+        html += '<div class="row' + (win ? ' win' : '') + '"><span class="pos">' + (total - i) + '</span><span class="nm">' + esc(p.name) + '</span><span class="km">' + esc(km(p.distance)) + '</span><span class="pts">+' + esc(p.score) + '</span></div>';
+      });
+      var left = total - list.length;
+      if (left > 0) html += '<div class="row hidden-pin"><span class="nm">' + left + (left === 1 ? ' pin' : ' pins') + ' still hidden</span></div>';
+      $('revealRows').innerHTML = html;
+      $('revealSub').textContent = targetShown ? 'Final' : list.length + ' of ' + total;
+    }
+
+    function drawTarget(s) {
+      var t = s.target, list = s.revealed || [], bounds = [[t.lat, t.lng]];
+      layer.clearLayers();
+      list.forEach(function (p) { layer.addLayer(L.polyline([[p.lat, p.lng], [t.lat, t.lng]], { color: '#F5A524', weight: 3, opacity: 0.75, dashArray: '8 10', interactive: false })); });
+      list.forEach(function (p, i) { addPin(p, i === list.length - 1, true); bounds.push([p.lat, p.lng]); });
+      var tm = L.marker([t.lat, t.lng], { icon: L.divIcon({ className: '', html: '<div class="tgt"><span></span></div>', iconSize: [56, 56], iconAnchor: [28, 28] }), keyboard: false, interactive: false, zIndexOffset: 1000 });
+      tm.bindTooltip(esc(t.name), { permanent: true, direction: 'bottom', offset: [0, 22], className: 'tag-target' });
+      layer.addLayer(tm);
+      var opts = { paddingTopLeft: [Math.round(window.innerWidth * 0.3), Math.round(window.innerHeight * 0.36)], paddingBottomRight: [Math.round(window.innerWidth * 0.06), Math.round(window.innerHeight * 0.12)], maxZoom: 6 };
+      if (reducedMotion) map.fitBounds(bounds, opts); else { opts.duration = 2; map.flyToBounds(bounds, opts); }
+      if (list.length) {
+        var w = list[list.length - 1];
+        var tied = list.filter(function (p) { return Math.round(p.distance) === Math.round(w.distance); });
+        $('bannerTitle').textContent = tied.length > 1 ? tied.map(function (p) { return p.name; }).join(' and ') + ' tie!' : w.name + ' wins the round';
+        $('bannerSub').textContent = km(w.distance) + ' from ' + t.name + ', +' + w.score + ' pts';
+        var fresh = st.loadedAt && Date.now() - st.loadedAt < 2500;
+        setTimeout(function () { $('banner').hidden = false; if (!fresh) { confetti(); sfx.fanfare(); } }, (reducedMotion || fresh) ? 0 : 1800);
+      }
+    }
+
+    function renderBoard(board) {
+      var html = '';
+      if (!board || !board.length) html = '<div class="row hidden-pin"><span class="nm">No scores yet</span></div>';
+      (board || []).slice(0, 10).forEach(function (e, i) {
+        html += '<div class="row' + (i === 0 ? ' win' : '') + '"><span class="pos">' + (i + 1) + '</span><span class="nm">' + esc(e.name) + '</span><span class="km">' + esc(km(e.totalKm || 0)) + '</span><span class="pts">' + esc(e.totalScore) + '</span></div>';
+      });
+      $('scoreRows').innerHTML = html;
+    }
+
+    function renderFinal(board) {
+      var pod = '';
+      [1, 0, 2].forEach(function (k) {
+        var e = (board || [])[k]; if (!e) return;
+        pod += '<div class="step p' + (k + 1) + '"><div class="who">' + esc(e.name) + '</div><div class="meta">' + esc(e.totalScore) + ' pts, ' + esc(km(e.totalKm || 0)) + '</div><div class="block">' + (k + 1) + '</div></div>';
+      });
+      $('podium').innerHTML = pod || '<div class="row hidden-pin"><span class="nm">No scores yet</span></div>';
+      sfx.podium();
+      setTimeout(confetti, reducedMotion ? 0 : 1600);
+    }
+
+    // ---------- Countdown ----------
+    var C = 282.74, cdTotal = 20000;
+    function setCountdown(ms) {
+      if (ms === null || ms === undefined) {
+        st.countdownEnd = null; $('countdown').hidden = true; st.lastSec = null; return;
+      }
+      var end = Date.now() + ms;
+      if (st.countdownEnd === null) { cdTotal = Math.max(ms, 1000); st.timesUpShown = false; }
+      if (st.countdownEnd === null || Math.abs(end - st.countdownEnd) > 700) st.countdownEnd = end;
+    }
+    setInterval(function () {
+      if (st.countdownEnd === null) return;
+      var left = Math.max(0, st.countdownEnd - Date.now());
+      var sec = Math.ceil(left / 1000);
+      if (left > 0) {
+        $('countdown').hidden = false;
+        $('cdNum').textContent = sec;
+        $('cdRing').setAttribute('stroke-dashoffset', String(C * (1 - left / cdTotal)));
+        $('countdown').classList.toggle('urgent', sec <= 5);
+        if (sec !== st.lastSec) { if (sec <= 5) sfx.urgent(); else if (sec <= 10) sfx.tick(); }
+        st.lastSec = sec;
+      } else if (!st.timesUpShown) {
+        st.timesUpShown = true;
+        $('countdown').hidden = true;
+        $('timesUp').hidden = false;
+        sfx.buzzer();
+        setTimeout(function () { $('timesUp').hidden = true; }, 4000);
+      }
+    }, 100);
+
+    // ---------- How-to explainer (about 20 seconds) ----------
+    var exTimer = null;
+    function playExplainer() {
+      var steps = document.querySelectorAll('.ex-step'), bars = document.querySelectorAll('#exBar i'), STEP = 5000, i = -1;
+      clearInterval(exTimer);
+      $('explainer').hidden = false;
+      Array.prototype.forEach.call(bars, function (b) { b.style.transition = 'none'; b.style.width = '0'; });
+      function next() {
+        i++;
+        Array.prototype.forEach.call(steps, function (s, k) { s.classList.toggle('on', k === i); s.classList.toggle('off', k < i); });
+        if (i >= steps.length) { clearInterval(exTimer); $('explainer').hidden = true; return; }
+        var bar = bars[i]; void bar.offsetWidth;
+        bar.style.transition = reducedMotion ? 'none' : 'width ' + STEP + 'ms linear'; bar.style.width = '100%';
+        tone(523 + i * 131, 0.25, 'triangle', 0.15);
+      }
+      next();
+      exTimer = setInterval(next, STEP);
+    }
+
+    // ---------- Photo round ----------
+    var photoShown = '';
+    function photoUrl(id, alt) { return alt ? 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=w1600' : 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1600'; }
+    function showPhoto(id, small) {
+      var box = $('photo'), img = $('photoImg');
+      if (!id) { box.hidden = true; photoShown = ''; return; }
+      if (id !== photoShown) {
+        photoShown = id; $('photoErr').hidden = true; img.hidden = false;
+        img.onerror = function () {
+          if (img.getAttribute('data-alt') !== '1') { img.setAttribute('data-alt', '1'); img.src = photoUrl(id, true); }
+          else { img.hidden = true; $('photoErr').hidden = false; }
+        };
+        img.removeAttribute('data-alt');
+        img.src = photoUrl(id, false);
+      }
+      box.hidden = false;
+      box.classList.toggle('small', !!small);
+    }
+
+    // ---------- Apply server state ----------
+    function apply(s) {
+      var newRound = s.roundId !== st.roundId;
+      var phaseChanged = s.phase !== st.phase;
+      if (newRound || (phaseChanged && s.phase === 'guessing')) {
+        layer.clearLayers(); st.revealedCount = 0; st.targetDrawn = false; $('banner').hidden = true; revealKey = '';
+        if (st.roundId !== null) worldView();
+      }
+      st.roundId = s.roundId;
+
+      $('roundLbl').textContent = 'Round ' + s.roundNumber;
+      if (s.photoId && !s.targetName) $('targetLbl').textContent = 'Where was this photo taken?';
+      else $('targetLbl').textContent = s.targetName ? (s.photoId ? 'It was ' : 'Find ') + s.targetName : 'Get ready';
+
+      if (st.explainerAt === undefined) st.explainerAt = s.explainerAt || 0;
+      else if ((s.explainerAt || 0) > st.explainerAt) { st.explainerAt = s.explainerAt; playExplainer(); }
+
+      var guessing = s.phase === 'guessing', revealing = s.phase === 'revealing', target = s.phase === 'target';
+      var scores = s.phase === 'scores', fin = s.phase === 'final';
+
+      $('join').hidden = !guessing;
+      $('title').hidden = scores || fin;
+      $('reveal').hidden = !(revealing || target);
+      $('scores').hidden = !scores;
+      $('final').hidden = !fin;
+      $('dim').classList.toggle('on', scores || fin);
+      setLabels(revealing || target);
+      showPhoto((guessing || revealing || target) ? s.photoId : '', !guessing);
+
+      if (guessing) { renderChips(s.pinsIn || []); setCountdown(s.countdownMs); }
+      else { setCountdown(null); st.pinNames = []; }
+      if (!guessing) $('timesUp').hidden = true;
+
+      if (revealing || target) {
+        var list = s.revealed || [];
+        if (revealing) {
+          if (list.length < st.revealedCount) { layer.clearLayers(); st.revealedCount = 0; }
+          for (var i = st.revealedCount; i < list.length; i++) addPin(list[i], false, false);
+          if (list.length > st.revealedCount) {
+            var p = list[list.length - 1];
+            if (reducedMotion) map.setView([p.lat, p.lng], 5); else map.flyTo([p.lat, p.lng], 5, { duration: 1.4 });
+            sfx.pin();
+          }
+          st.revealedCount = list.length;
+        }
+        if (target && !st.targetDrawn && s.target) { st.targetDrawn = true; drawTarget(s); }
+        renderRevealList(list, s.total || list.length, target);
+      }
+      if (!target) $('banner').hidden = true;
+
+      if (scores || fin) {
+        var key = s.phase + JSON.stringify(s.board || []);
+        if (key !== st.boardKey) {
+          st.boardKey = key;
+          if (scores) renderBoard(s.board); else renderFinal(s.board);
+        }
+      } else st.boardKey = '';
+
+      st.phase = s.phase;
+    }
+
+    // ---------- Poll ----------
+    var inFlight = false, fails = 0;
+    function poll() {
+      if (inFlight) return;
+      inFlight = true;
+      google.script.run
+        .withSuccessHandler(function (s) { inFlight = false; fails = 0; $('offline').hidden = true; if (s) apply(s); })
+        .withFailureHandler(function (err) { inFlight = false; fails++; if (fails >= 3) $('offline').hidden = false; console.error(err); })
+        .getTvState();
+    }
+    google.script.run
+      .withSuccessHandler(function (cfg) {
+        if (window.HOG_STANDALONE) drawQr(new URL('./', location.href).href.split('#')[0]);
+        else if (cfg && cfg.playerUrl) drawQr(cfg.playerUrl);
+      })
+      .withFailureHandler(function () { $('qr').innerHTML = '<div class="qr-fallback">Ask the host for the player link</div>'; })
+      .getTvSetup();
+    poll();
+    setInterval(poll, 1000);
+  </script>
+</body>
+</html>
